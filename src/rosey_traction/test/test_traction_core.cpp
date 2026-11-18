@@ -10,6 +10,7 @@
 using rosey_traction::CoreConfig;
 using rosey_traction::CycleInput;
 using rosey_traction::CycleOutput;
+using rosey_traction::TorqueSource;
 using rosey_traction::TractionCore;
 using rosey_traction::WheelInput;
 
@@ -327,4 +328,113 @@ TEST(TractionCore, TorqueAndSlipTermsAgreeInSign)
       t_prev = *t;
     }
   }
+}
+
+TEST(TractionCore, EffortSourceWithoutOffset)
+{
+  // Effort is used as torque directly: |effort| with the sign from omega. Current is 0 here, so
+  // the current path alone would give no estimate.
+  auto c = makeConfig();
+  c.torque_source = TorqueSource::kEffort;
+  const double s_true = 0.5 * rosey_traction::sMax(wheelLoad(c));
+  const auto t = rosey_traction::torqueAt(wheelLoad(c), s_true, c.model);
+  ASSERT_TRUE(t.has_value());
+  auto in = makeInput(1.0, 0.0);
+  for (auto & w : in.wheels) {
+    w.has_effort = true;
+    w.effort = *t;
+  }
+  in.wheels[1].effort = -*t;  // the hardware has no sign; only the magnitude is used
+  TractionCore core(c);
+  const auto out = core.step(in);
+  for (size_t i = 0; i < out.wheels.size(); ++i) {
+    const auto & w = out.wheels[i];
+    ASSERT_TRUE(w.estimate_valid) << w.joint_name;
+    EXPECT_NEAR(w.torque, *t, 1e-12);
+    EXPECT_NEAR(w.slip_est, s_true, 0.005);
+    EXPECT_DOUBLE_EQ(w.effort_reported, in.wheels[i].effort);
+  }
+  EXPECT_EQ(out.status(), "ok");
+}
+
+TEST(TractionCore, EffortOffsetRemovesNoLoadPart)
+{
+  // The hardware effort includes the no-load torque (no I0 offset). Without an offset the slip
+  // reads high; with the matching offset it is recovered.
+  auto c = makeConfig();
+  c.torque_source = TorqueSource::kEffort;
+  const double s_true = 0.5 * rosey_traction::sMax(wheelLoad(c));
+  const auto t = rosey_traction::torqueAt(wheelLoad(c), s_true, c.model);
+  ASSERT_TRUE(t.has_value());
+  const double no_load = 0.45;
+  auto in = makeInput(1.0, 0.0);
+  for (auto & w : in.wheels) {
+    w.has_effort = true;
+    w.effort = *t + no_load;
+  }
+
+  TractionCore biased(c);
+  const auto out_biased = biased.step(in);
+  ASSERT_TRUE(out_biased.wheels[0].estimate_valid);
+  EXPECT_GT(out_biased.wheels[0].slip_est, s_true + 0.02);
+
+  c.effort_offset_nm = no_load;
+  TractionCore corrected(c);
+  const auto out = corrected.step(in);
+  for (const auto & w : out.wheels) {
+    ASSERT_TRUE(w.estimate_valid) << w.joint_name;
+    EXPECT_NEAR(w.torque, *t, 1e-12);
+    EXPECT_NEAR(w.slip_est, s_true, 0.005);
+    EXPECT_DOUBLE_EQ(w.effort_reported, *t + no_load);
+  }
+
+  // Effort at or below the offset (mock hardware reports 0): no torque, no estimate, no warning.
+  for (auto & w : in.wheels) {w.effort = 0.3;}
+  const auto idle = corrected.step(in);
+  for (const auto & w : idle.wheels) {EXPECT_FALSE(w.estimate_valid);}
+  EXPECT_FALSE(hasWarning(idle, "missing"));
+
+  c.effort_offset_nm = -0.1;
+  EXPECT_NE(c.validate(), "");
+}
+
+TEST(TractionCore, MissingEffortDoesNotBreakCurrentPath)
+{
+  // Default source is current. A missing or garbage effort interface changes nothing except
+  // effort_reported.
+  const auto c = makeConfig();
+  ASSERT_EQ(c.torque_source, TorqueSource::kCurrent);
+  const double s_true = 0.5 * rosey_traction::sMax(wheelLoad(c));
+  auto in = makeInput(1.0, currentForSlip(c, s_true));
+  in.wheels[2].has_effort = true;
+  in.wheels[2].effort = std::nan("");
+  in.wheels[3].has_effort = true;
+  in.wheels[3].effort = 9.0;
+  TractionCore core(c);
+  const auto out = core.step(in);
+  for (const auto & w : out.wheels) {
+    ASSERT_TRUE(w.estimate_valid) << w.joint_name;
+    EXPECT_NEAR(w.slip_est, s_true, 0.005);
+  }
+  EXPECT_TRUE(std::isnan(out.wheels[0].effort_reported));
+  EXPECT_TRUE(std::isnan(out.wheels[2].effort_reported));
+  EXPECT_DOUBLE_EQ(out.wheels[3].effort_reported, 9.0);
+  EXPECT_EQ(out.status(), "ok");
+}
+
+TEST(TractionCore, EffortSourceMissingEffortGivesWarning)
+{
+  auto c = makeConfig(true);
+  c.torque_source = TorqueSource::kEffort;
+  auto in = makeInput(1.0, 2.0);
+  for (auto & w : in.wheels) {
+    w.has_effort = true;
+    w.effort = 3.6;
+  }
+  in.wheels[2].has_effort = false;
+  TractionCore core(c);
+  const auto out = core.step(in);
+  EXPECT_TRUE(hasWarning(out, "back_left_wheel_joint missing effort"));
+  for (const auto & w : out.wheels) {EXPECT_FALSE(w.estimate_valid);}
+  EXPECT_DOUBLE_EQ(out.scale, 1.0);
 }

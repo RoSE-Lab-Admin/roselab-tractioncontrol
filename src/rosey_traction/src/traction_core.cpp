@@ -30,6 +30,7 @@ std::string CoreConfig::validate() const
   if (!(turn_bypass_threshold >= 0.0)) {return "turn_bypass_threshold must be >= 0";}
   if (!(moving_cmd_min >= 0.0)) {return "moving_cmd_min must be >= 0";}
   if (frozen_cycles < 1) {return "frozen_cycles must be >= 1";}
+  if (!(effort_offset_nm >= 0.0)) {return "effort_offset_nm must be >= 0";}
   if (!(limiter.kp >= 0.0)) {return "kp must be >= 0";}
   if (!(limiter.ki > 0.0)) {return "ki must be > 0";}
   if (!(limiter.ki_bleed >= 0.0)) {return "ki_bleed must be >= 0";}
@@ -107,6 +108,7 @@ CycleOutput TractionCore::step(const CycleInput & in)
   out.wheels.resize(n);
 
   // Telemetry checks.
+  const bool use_effort = config_.torque_source == TorqueSource::kEffort;
   bool telemetry_ok = in.joints_fresh && in.wheels.size() == n;
   if (!in.joints_fresh) {
     out.warnings.push_back("joint states stale");
@@ -117,6 +119,9 @@ CycleOutput TractionCore::step(const CycleInput & in)
       if (!in.wheels[i].present) {
         telemetry_ok = false;
         out.warnings.push_back(config_.wheels[i].joint_name + " missing velocity or current");
+      } else if (use_effort && !in.wheels[i].has_effort) {
+        telemetry_ok = false;
+        out.warnings.push_back(config_.wheels[i].joint_name + " missing effort");
       }
     }
   }
@@ -147,6 +152,7 @@ CycleOutput TractionCore::step(const CycleInput & in)
     auto & w = out.wheels[i];
     w.joint_name = cfg.joint_name;
     w.load = load;
+    w.effort_reported = kNaN;
     w.slip_est = kNaN;
     w.theta_f = kNaN;
     w.s_max = sMax(load);
@@ -156,11 +162,15 @@ CycleOutput TractionCore::step(const CycleInput & in)
     if (i < in.wheels.size()) {
       w.omega = in.wheels[i].omega;
       w.current = in.wheels[i].current;
-      w.torque = currentToTorque(w.current, w.omega, cfg.kt, cfg.i0);
+      if (in.wheels[i].has_effort) {w.effort_reported = in.wheels[i].effort;}
+      w.torque = use_effort ?
+        effortToTorque(w.effort_reported, w.omega, config_.effort_offset_nm) :
+        currentToTorque(w.current, w.omega, cfg.kt, cfg.i0);
     }
 
+    // T is 0 unless the source is above its no-load part (|I| > I0, |effort| > offset).
     const bool torque_usable = telemetry_ok && load > 0.0 && std::isfinite(w.omega) &&
-      std::abs(w.omega) >= config_.omega_min && std::abs(w.current) > cfg.i0;
+      std::abs(w.omega) >= config_.omega_min && w.torque != 0.0;
     if (torque_usable && w.omega < 0.0) {
       any_reverse = true;
     }

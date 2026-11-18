@@ -1,5 +1,5 @@
-// traction_node: estimates per-wheel slip from motor current and scales the forward speed
-// command. All per-cycle logic lives in TractionCore; this file is the ROS plumbing.
+// traction_node: estimates per-wheel slip from motor current (or, with torque_source "effort",
+// the hardware effort interface) and scales the forward speed command. All per-cycle logic lives in TractionCore; this file is the ROS plumbing.
 //
 //   /cmd_vel (TwistStamped) ─▶ traction_node ─▶ /traction/cmd_vel ─▶ roseybot_base_controller
 //   /dynamic_joint_states  ─┤                └▶ /traction/state (rosey_traction_msgs/TractionState)
@@ -99,8 +99,10 @@ public:
       });
 
     RCLCPP_INFO(
-      get_logger(), "traction_node: %zu wheels, %.1f Hz, imu '%s', mass %.2f kg",
-      config.wheels.size(), rate_hz_, imu_topic_.c_str(), config.mass_kg);
+      get_logger(), "traction_node: %zu wheels, %.1f Hz, imu '%s', mass %.2f kg, torque from %s",
+      config.wheels.size(), rate_hz_, imu_topic_.c_str(), config.mass_kg,
+      config.torque_source == rosey_traction::TorqueSource::kEffort ?
+      "effort interface" : "motor current");
     logMode();
   }
 
@@ -138,6 +140,8 @@ private:
     c.limiter.k_min = declare_parameter("k_min", 0.2);
     stale_timeout_ = declare_parameter("stale_timeout", 0.5);
     c.frozen_cycles = static_cast<int>(declare_parameter("frozen_cycles", int64_t{10}));
+    const auto torque_source = declare_parameter("torque_source", std::string("current"));
+    c.effort_offset_nm = declare_parameter("effort_offset_nm", 0.0);
     cmd_timeout_ = declare_parameter("cmd_timeout", 0.5);
     imu_timeout_ = declare_parameter("imu_timeout", 0.5);
     pitch_axis_ = declare_parameter("pitch_axis", std::string("pitch"));
@@ -168,6 +172,13 @@ private:
     }
     for (size_t i = 0; i < joint_names.size(); ++i) {
       c.wheels.push_back(WheelConfig{joint_names[i], kt[i], i0[i]});
+    }
+    if (torque_source == "current") {
+      c.torque_source = rosey_traction::TorqueSource::kCurrent;
+    } else if (torque_source == "effort") {
+      c.torque_source = rosey_traction::TorqueSource::kEffort;
+    } else {
+      throw std::invalid_argument("torque_source must be \"current\" or \"effort\"");
     }
     if (!(rate_hz_ > 0.0)) {throw std::invalid_argument("rate_hz must be > 0");}
     if (!(stale_timeout_ > 0.0)) {throw std::invalid_argument("stale_timeout must be > 0");}
@@ -202,15 +213,19 @@ private:
       const auto & iv = msg.interface_values[j];
       std::optional<double> velocity;
       std::optional<double> current;
+      std::optional<double> effort;
       const size_t m = std::min(iv.interface_names.size(), iv.values.size());
       for (size_t k = 0; k < m; ++k) {
         if (iv.interface_names[k] == "velocity") {velocity = iv.values[k];}
         if (iv.interface_names[k] == "current") {current = iv.values[k];}
+        if (iv.interface_names[k] == "effort") {effort = iv.values[k];}
       }
       auto & w = wheel_inputs_[it->second];
       w.present = velocity.has_value() && current.has_value();
       w.omega = velocity.value_or(0.0);
       w.current = current.value_or(0.0);
+      w.has_effort = effort.has_value();
+      w.effort = effort.value_or(0.0);
     }
     last_joint_time_ = now();
     joints_new_ = true;
@@ -296,6 +311,7 @@ private:
       m.omega = w.omega;
       m.current = w.current;
       m.torque = w.torque;
+      m.effort_reported = w.effort_reported;
       m.load = w.load;
       m.slip_est = w.slip_est;
       m.theta_f = w.theta_f;

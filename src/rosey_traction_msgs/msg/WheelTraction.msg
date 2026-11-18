@@ -4,7 +4,9 @@ string joint_name
 
 float64 omega         # wheel speed from /dynamic_joint_states [rad/s]
 float64 current       # motor current from /dynamic_joint_states [A]
-float64 torque        # Kt * (|current| - I0) * sign(omega) [N m]
+float64 torque        # torque used by the estimator [N m]: Kt * (|current| - I0) * sign(omega),
+                      # or (|effort| - effort_offset_nm) * sign(omega) with torque_source "effort"
+float64 effort_reported  # hardware effort interface as received [N m], NaN if missing
 float64 load          # normal load used by the estimator [N]
 
 float64 slip_est      # estimated slip [-], NaN when estimate_valid is false

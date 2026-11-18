@@ -3,7 +3,8 @@
 // calls it directly.
 //
 // Per wheel (wheels are matched to telemetry by joint name in the node, never by index):
-//   T   = Kt * (|I| - I0) * sign(omega)
+//   T   = Kt * (|I| - I0) * sign(omega)             (torque_source = kCurrent, the default)
+//   T   = (|effort| - effort_offset) * sign(omega)   (torque_source = kEffort)
 //   W   = m * g * tilt_cos / n_wheels                         (equal split for now)
 //   (theta_f, s) = SlipEstimator::estimate(W, T), warm-started from the wheel's last valid result
 //   s_max = sMax(W),  t_max = torqueAt(W, s_max)
@@ -12,10 +13,10 @@
 //   - |omega| < omega_min
 //   - omega < 0: reversing. The current sign convention is not confirmed yet (bench test,
 //     Phase 4), and the model is only validated for driving torque.
-//   - |I| <= I0: no driving torque (mock hardware reports current = 0 here)
+//   - |I| <= I0 (or |effort| <= effort_offset): no driving torque (mock hardware reports 0 here)
 //   - the estimator fails
 //
-// Slip error, per wheel with a usable torque (forward, |omega| >= omega_min, |I| > I0), in slip units:
+// Slip error, per wheel with a usable torque (forward, |omega| >= omega_min, T > 0), in slip units:
 //   torque term  e_T = (T_i - t_max_i) / t_max_i * s_max_i
 //   slip term    e_s = s_i - s_max_i                     (only if the estimate is valid)
 //   e_i = max(e_T, e_s), or e_T alone when the estimate is invalid
@@ -27,6 +28,13 @@
 // excess instead of going silent.
 // e = max over wheels, NaN when no wheel has a usable torque (the limiter then bleeds its
 // integrator).
+//
+// Torque source. Current is the default. The hardware's effort interface is
+// current * torque_constant with no I0 offset, which would bias slip estimates high, so with
+// kEffort an offset (effort_offset_nm) is subtracted from |effort|. The effort value, when the
+// interface exists, is always reported (WheelOutput::effort_reported) so both torques can be
+// compared in recordings. A missing effort interface only matters with kEffort: then the wheel
+// counts as missing, like a missing current with kCurrent.
 //
 // Frozen telemetry: on a serial timeout the hardware read() keeps its old values, so the
 // broadcaster keeps publishing the same numbers. If, while the rover is moving (some wheel
@@ -53,6 +61,12 @@
 namespace rosey_traction
 {
 
+enum class TorqueSource
+{
+  kCurrent,  // T = Kt * (|I| - I0) * sign(omega)
+  kEffort,   // T = (|effort| - effort_offset_nm) * sign(omega)
+};
+
 struct WheelConfig
 {
   std::string joint_name;
@@ -69,6 +83,8 @@ struct CoreConfig
   double turn_bypass_threshold = 0.05;  // [rad/s]
   double moving_cmd_min = 0.01;         // [m/s], command above this counts as moving (frozen guard)
   int frozen_cycles = 10;
+  TorqueSource torque_source = TorqueSource::kCurrent;
+  double effort_offset_nm = 0.0;        // subtracted from |effort| with kEffort [N m]
   LimiterConfig limiter;
   Params model;
 
@@ -78,9 +94,11 @@ struct CoreConfig
 
 struct WheelInput
 {
-  bool present = false;  // joint (with velocity and current) found in the latest telemetry
-  double omega = 0.0;    // [rad/s]
-  double current = 0.0;  // [A]
+  bool present = false;     // joint (with velocity and current) found in the latest telemetry
+  double omega = 0.0;       // [rad/s]
+  double current = 0.0;     // [A]
+  bool has_effort = false;  // the joint also has an effort interface
+  double effort = 0.0;      // [N m], hardware effort (current * torque_constant), if has_effort
 };
 
 struct CycleInput
@@ -102,7 +120,8 @@ struct WheelOutput
   std::string joint_name;
   double omega = 0.0;
   double current = 0.0;
-  double torque = 0.0;
+  double torque = 0.0;     // from the configured torque source
+  double effort_reported;  // hardware effort as received, NaN if the interface is missing
   double load = 0.0;
   double slip_est;      // NaN when !estimate_valid
   double theta_f;       // NaN when !estimate_valid

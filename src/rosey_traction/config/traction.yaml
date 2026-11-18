@@ -12,6 +12,11 @@ traction_node:
     # Wheel characterization will replace these.
     kt_nm_per_a: [1.77, 1.77, 1.77, 1.77]
     i0_a: [0.15, 0.15, 0.15, 0.15]
+    # Torque source: "current" uses Kt and I0 above. "effort" uses the hardware effort interface
+    # (current * torque_constant 1.784, no I0 offset, no sign; roseybot_control.urdf.xacro) minus
+    # effort_offset_nm. Effort is published in /traction/state either way for comparison.
+    torque_source: "current"
+    effort_offset_nm: 0.0          # N*m, subtracted from |effort| when torque_source is "effort"
     omega_min: 0.05                # rad/s, below this no estimate
     turn_bypass_threshold: 0.05    # rad/s
     moving_cmd_min: 0.01           # m/s, |linear.x| above this counts as moving for the frozen guard
