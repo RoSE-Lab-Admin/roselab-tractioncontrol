@@ -41,7 +41,8 @@ struct Row
   double t;
   double s_true;
   double omega;
-  double current;
+  double current;    // front-left wheel
+  std::vector<double> currents;  // every wheel, in config order
   double s_est;      // front-left wheel, NaN if invalid
   double s_max;
   double error;
@@ -79,6 +80,15 @@ private:
   std::mt19937 gen_;
 };
 
+inline rosey_traction::WheelInput makeWheelInput(double omega, double current)
+{
+  rosey_traction::WheelInput w;
+  w.present = true;
+  w.omega = omega;
+  w.current = current;
+  return w;
+}
+
 inline rosey_traction::CoreConfig defaultConfig(bool enabled)
 {
   rosey_traction::CoreConfig c;
@@ -112,12 +122,12 @@ inline std::vector<Row> runSlipRamp(
 
     rosey_traction::CycleInput in;
     in.wheels.resize(n);
-    double current0 = 0.0;
+    std::vector<double> currents(n);
     for (size_t i = 0; i < n; ++i) {
       const auto & w = config.wheels[i];
       const double clean = (torque ? *torque : 0.0) / w.kt + w.i0;
-      in.wheels[i] = {true, omega, clean * (1.0 + opt.noise * randn())};
-      if (i == 0) {current0 = in.wheels[i].current;}
+      currents[i] = clean * (1.0 + opt.noise * randn());
+      in.wheels[i] = makeWheelInput(omega, currents[i]);
     }
     in.joints_fresh = true;
     in.joints_new = true;
@@ -132,7 +142,7 @@ inline std::vector<Row> runSlipRamp(
     const auto out = core.step(in);
     scale = out.scale;
     rows.push_back(Row{
-        t, s_true, omega, current0, out.wheels[0].slip_est, out.wheels[0].s_max, out.error,
+        t, s_true, omega, currents[0], currents, out.wheels[0].slip_est, out.wheels[0].s_max, out.error,
         core.limiter().integral(), out.scale, out.wheels[0].limiting, out.status()});
   }
   return rows;

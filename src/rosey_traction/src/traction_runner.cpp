@@ -1,0 +1,263 @@
+#include "rosey_traction/traction_runner.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace rosey_traction
+{
+
+namespace
+{
+
+double getDouble(const ParamGetter & get, const std::string & name, double def)
+{
+  return get(name, rclcpp::ParameterValue(def)).get<double>();
+}
+
+int64_t getInt(const ParamGetter & get, const std::string & name, int64_t def)
+{
+  return get(name, rclcpp::ParameterValue(def)).get<int64_t>();
+}
+
+bool getBool(const ParamGetter & get, const std::string & name, bool def)
+{
+  return get(name, rclcpp::ParameterValue(def)).get<bool>();
+}
+
+std::string getString(const ParamGetter & get, const std::string & name, const std::string & def)
+{
+  return get(name, rclcpp::ParameterValue(def)).get<std::string>();
+}
+
+std::vector<double> getDoubles(
+  const ParamGetter & get, const std::string & name, const std::vector<double> & def)
+{
+  return get(name, rclcpp::ParameterValue(def)).get<std::vector<double>>();
+}
+
+std::vector<std::string> getStrings(
+  const ParamGetter & get, const std::string & name, const std::vector<std::string> & def)
+{
+  return get(name, rclcpp::ParameterValue(def)).get<std::vector<std::string>>();
+}
+
+bool within(const std::optional<rclcpp::Time> & t, const rclcpp::Time & now, double s)
+{
+  return t.has_value() && (now - *t).seconds() <= s;
+}
+
+}  // namespace
+
+RunnerConfig loadRunnerConfig(const ParamGetter & get)
+{
+  RunnerConfig r;
+  CoreConfig & c = r.core;
+
+  const bool enabled = getBool(get, "enabled", false);
+  r.rate_hz = getDouble(get, "rate_hz", 10.0);
+  const auto joint_names = getStrings(
+    get, "joint_names", {"front_left_wheel_joint", "front_right_wheel_joint",
+      "back_left_wheel_joint", "back_right_wheel_joint"});
+  r.imu_topic = getString(get, "imu_topic", "/imu/data");
+  c.mass_kg = getDouble(get, "mass_kg", 16.01);
+  c.gravity = getDouble(get, "gravity", 9.81);
+  const auto kt = getDoubles(get, "kt_nm_per_a", {1.77, 1.77, 1.77, 1.77});
+  const auto i0 = getDoubles(get, "i0_a", {0.15, 0.15, 0.15, 0.15});
+  c.omega_min = getDouble(get, "omega_min", 0.05);
+  c.turn_bypass_threshold = getDouble(get, "turn_bypass_threshold", 0.05);
+  c.moving_cmd_min = getDouble(get, "moving_cmd_min", 0.01);
+  c.limiter.kp = getDouble(get, "kp", 2.0);
+  c.limiter.ki = getDouble(get, "ki", 0.5);
+  c.limiter.ki_bleed = getDouble(get, "ki_bleed", 1.0);
+  c.limiter.k_min = getDouble(get, "k_min", 0.2);
+  r.stale_timeout = getDouble(get, "stale_timeout", 0.5);
+  c.frozen_cycles = static_cast<int>(getInt(get, "frozen_cycles", 10));
+  const auto torque_source = getString(get, "torque_source", "current");
+  c.effort_offset_nm = getDouble(get, "effort_offset_nm", 0.0);
+  r.cmd_timeout = getDouble(get, "cmd_timeout", 0.5);
+  r.imu_timeout = getDouble(get, "imu_timeout", 0.5);
+  r.pitch_axis = getString(get, "pitch_axis", "pitch");
+  r.pitch_sign = getDouble(get, "pitch_sign", 1.0);
+
+  Params & p = c.model;
+  p.r = getDouble(get, "wheel.r", p.r);
+  p.b = getDouble(get, "wheel.b", p.b);
+  p.h = getDouble(get, "wheel.h", p.h);
+  p.lambda_s = getDouble(get, "wheel.lambda_s", p.lambda_s);
+  p.kc = getDouble(get, "soil.kc", p.kc);
+  p.kphi = getDouble(get, "soil.kphi", p.kphi);
+  p.n0 = getDouble(get, "soil.n0", p.n0);
+  p.n1 = getDouble(get, "soil.n1", p.n1);
+  p.c = getDouble(get, "soil.c", p.c);
+  p.phi = getDouble(get, "soil.phi_deg", p.phi / kDegToRad) * kDegToRad;
+  p.K = getDouble(get, "soil.K", p.K);
+  p.c1 = getDouble(get, "soil.c1", p.c1);
+  p.c2 = getDouble(get, "soil.c2", p.c2);
+  p.c3 = getDouble(get, "soil.c3", p.c3);
+  p.n_int = static_cast<int>(getInt(get, "n_int", static_cast<int64_t>(p.n_int)));
+
+  c.limiter.enabled = enabled;
+
+  if (joint_names.size() != kt.size() || joint_names.size() != i0.size()) {
+    throw std::invalid_argument("joint_names, kt_nm_per_a and i0_a must have the same length");
+  }
+  for (size_t i = 0; i < joint_names.size(); ++i) {
+    c.wheels.push_back(WheelConfig{joint_names[i], kt[i], i0[i]});
+  }
+  if (torque_source == "current") {
+    c.torque_source = TorqueSource::kCurrent;
+  } else if (torque_source == "effort") {
+    c.torque_source = TorqueSource::kEffort;
+  } else {
+    throw std::invalid_argument("torque_source must be \"current\" or \"effort\"");
+  }
+  if (!(r.rate_hz > 0.0)) {throw std::invalid_argument("rate_hz must be > 0");}
+  if (!(r.stale_timeout > 0.0)) {throw std::invalid_argument("stale_timeout must be > 0");}
+  if (!(r.cmd_timeout > 1.0 / r.rate_hz)) {
+    throw std::invalid_argument("cmd_timeout must be longer than one timer period");
+  }
+  if (!(r.imu_timeout > 0.0)) {throw std::invalid_argument("imu_timeout must be > 0");}
+  if (r.pitch_axis != "pitch" && r.pitch_axis != "roll") {
+    throw std::invalid_argument("pitch_axis must be \"pitch\" or \"roll\"");
+  }
+  if (r.pitch_sign != 1.0 && r.pitch_sign != -1.0) {
+    throw std::invalid_argument("pitch_sign must be 1.0 or -1.0");
+  }
+  const auto err = c.validate();
+  if (!err.empty()) {throw std::invalid_argument("traction_node parameters: " + err);}
+  return r;
+}
+
+TractionRunner::TractionRunner(const RunnerConfig & config)
+: config_(config),
+  core_(config.core),
+  wheel_inputs_(config.core.wheels.size())
+{
+  for (size_t i = 0; i < config_.core.wheels.size(); ++i) {
+    wheel_index_[config_.core.wheels[i].joint_name] = i;
+  }
+}
+
+void TractionRunner::onJointStates(
+  const control_msgs::msg::DynamicJointState & msg, const rclcpp::Time & now)
+{
+  // Look wheels up by joint name, never by position in the message.
+  for (auto & w : wheel_inputs_) {w.present = false;}
+  const size_t n = std::min(msg.joint_names.size(), msg.interface_values.size());
+  for (size_t j = 0; j < n; ++j) {
+    const auto it = wheel_index_.find(msg.joint_names[j]);
+    if (it == wheel_index_.end()) {continue;}
+    const auto & iv = msg.interface_values[j];
+    std::optional<double> velocity;
+    std::optional<double> current;
+    std::optional<double> effort;
+    const size_t m = std::min(iv.interface_names.size(), iv.values.size());
+    for (size_t k = 0; k < m; ++k) {
+      if (iv.interface_names[k] == "velocity") {velocity = iv.values[k];}
+      if (iv.interface_names[k] == "current") {current = iv.values[k];}
+      if (iv.interface_names[k] == "effort") {effort = iv.values[k];}
+    }
+    auto & w = wheel_inputs_[it->second];
+    w.present = velocity.has_value() && current.has_value();
+    w.omega = velocity.value_or(0.0);
+    w.current = current.value_or(0.0);
+    w.has_effort = effort.has_value();
+    w.effort = effort.value_or(0.0);
+  }
+  last_joint_time_ = now;
+  joints_new_ = true;
+}
+
+void TractionRunner::onImu(const sensor_msgs::msg::Imu & msg, const rclcpp::Time & now)
+{
+  // orientation_covariance[0] == -1 means the message carries no orientation.
+  if (msg.orientation_covariance[0] == -1.0) {return;}
+  double x = msg.orientation.x;
+  double y = msg.orientation.y;
+  double z = msg.orientation.z;
+  double w = msg.orientation.w;
+  const double norm = std::sqrt(x * x + y * y + z * z + w * w);
+  if (!(norm > 1e-6) || !std::isfinite(norm)) {return;}
+  x /= norm; y /= norm; z /= norm; w /= norm;
+
+  const double roll = std::atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y));
+  const double pitch = std::asin(std::clamp(2.0 * (w * y - z * x), -1.0, 1.0));
+  tilt_cos_ = 1.0 - 2.0 * (x * x + y * y);
+  pitch_ = config_.pitch_sign * (config_.pitch_axis == "roll" ? roll : pitch);
+  last_imu_time_ = now;
+}
+
+void TractionRunner::onCmd(const geometry_msgs::msg::TwistStamped & msg, const rclcpp::Time & now)
+{
+  last_cmd_ = msg;
+  last_cmd_time_ = now;
+}
+
+TickResult TractionRunner::tick(const rclcpp::Time & now, double dt)
+{
+  TickResult r;
+  CycleInput & in = r.input;
+  in.wheels = wheel_inputs_;
+  in.joints_fresh = within(last_joint_time_, now, config_.stale_timeout);
+  in.joints_new = joints_new_;
+  joints_new_ = false;
+  in.imu_fresh = within(last_imu_time_, now, config_.imu_timeout);
+  in.tilt_cos = tilt_cos_;
+  in.pitch = pitch_;
+  in.have_command = last_cmd_.has_value() &&
+    within(last_cmd_time_, now, config_.cmd_timeout - 1.0 / config_.rate_hz);
+  in.cmd_linear_x = in.have_command ? last_cmd_->twist.linear.x : 0.0;
+  in.cmd_angular_z = in.have_command ? last_cmd_->twist.angular.z : 0.0;
+  in.dt = dt;
+
+  r.output = core_.step(in);
+  if (!last_cmd_.has_value()) {
+    r.output.warnings.push_back("no command yet");
+  } else if (!in.have_command) {
+    r.output.warnings.push_back("command timed out, sending zero");
+  }
+
+  // Command: latest input with linear.x scaled, or zero if the input timed out.
+  if (in.have_command) {
+    r.cmd = *last_cmd_;
+    r.cmd.twist.linear.x *= r.output.scale;
+  } else if (last_cmd_.has_value()) {
+    r.cmd.header.frame_id = last_cmd_->header.frame_id;
+  }
+  return r;
+}
+
+rosey_traction_msgs::msg::TractionState makeStateMsg(const CycleOutput & out, bool enabled)
+{
+  rosey_traction_msgs::msg::TractionState state;
+  state.header.frame_id = "base_link";
+  state.wheels.reserve(out.wheels.size());
+  for (const auto & w : out.wheels) {
+    rosey_traction_msgs::msg::WheelTraction m;
+    m.joint_name = w.joint_name;
+    m.omega = w.omega;
+    m.current = w.current;
+    m.torque = w.torque;
+    m.effort_reported = w.effort_reported;
+    m.load = w.load;
+    m.slip_est = w.slip_est;
+    m.theta_f = w.theta_f;
+    m.s_max = w.s_max;
+    m.t_max = w.t_max;
+    m.estimate_valid = w.estimate_valid;
+    m.limiting = w.limiting;
+    state.wheels.push_back(m);
+  }
+  state.pitch = out.pitch;
+  state.scale = out.scale;
+  state.enabled = enabled;
+  state.bypass_turning = out.bypass_turning;
+  state.status = out.status();
+  return state;
+}
+
+}  // namespace rosey_traction

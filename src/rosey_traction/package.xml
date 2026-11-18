@@ -9,16 +9,28 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
+  <depend>ament_index_cpp</depend>
   <depend>control_msgs</depend>
   <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>rcl_yaml_param_parser</depend>
   <depend>rclcpp</depend>
+  <depend>rcutils</depend>
+  <depend>rosbag2_cpp</depend>
   <depend>rosey_traction_msgs</depend>
   <depend>sensor_msgs</depend>
 
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <!-- record_run.sh and replay_bag: ros2 bag and the mcap storage plugin -->
+  <exec_depend>ros2bag</exec_depend>
+  <exec_depend>rosbag2_storage_mcap</exec_depend>
+  <!-- analyze_run.py -->
+  <exec_depend>python3-matplotlib</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>rosbag2_storage_mcap</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

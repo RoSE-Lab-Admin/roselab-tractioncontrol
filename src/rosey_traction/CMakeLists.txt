@@ -5,7 +5,7 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-# find dependencies (the node only; the core library has no ROS dependencies)
+# find dependencies (the core library has no ROS dependencies)
 set(NODE_DEPENDS
   control_msgs
   geometry_msgs
@@ -13,9 +13,16 @@ set(NODE_DEPENDS
   rosey_traction_msgs
   sensor_msgs
 )
+set(REPLAY_DEPENDS
+  ament_index_cpp
+  nav_msgs
+  rcl_yaml_param_parser
+  rcutils
+  rosbag2_cpp
+)
 
 find_package(ament_cmake REQUIRED)
-foreach(Dependency IN ITEMS ${NODE_DEPENDS})
+foreach(Dependency IN ITEMS ${NODE_DEPENDS} ${REPLAY_DEPENDS})
   find_package(${Dependency} REQUIRED)
 endforeach()
 
@@ -40,10 +47,24 @@ target_include_directories(rosey_traction_core PUBLIC
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>
 )
 
-## NODE
+## RUNNER (the node's input handling and per-tick logic, shared by traction_node and replay_bag)
+add_library(rosey_traction_runner SHARED src/traction_runner.cpp)
+target_link_libraries(rosey_traction_runner rosey_traction_core)
+ament_target_dependencies(rosey_traction_runner ${NODE_DEPENDS})
+
+## BAG REPLAY (offline replay of recorded bags)
+add_library(rosey_traction_replay SHARED src/bag_replay.cpp)
+target_link_libraries(rosey_traction_replay rosey_traction_runner)
+ament_target_dependencies(rosey_traction_replay ${NODE_DEPENDS} ${REPLAY_DEPENDS})
+
+## EXECUTABLES
 add_executable(traction_node src/traction_node.cpp)
-target_link_libraries(traction_node rosey_traction_core)
+target_link_libraries(traction_node rosey_traction_runner)
 ament_target_dependencies(traction_node ${NODE_DEPENDS})
+
+add_executable(replay_bag src/replay_bag_main.cpp)
+target_link_libraries(replay_bag rosey_traction_replay)
+ament_target_dependencies(replay_bag ${NODE_DEPENDS} ${REPLAY_DEPENDS})
 
 ## INSTALL
 install(
@@ -51,14 +72,18 @@ install(
   DESTINATION include/${PROJECT_NAME}
 )
 install(
-  TARGETS rosey_traction_core
+  TARGETS rosey_traction_core rosey_traction_runner rosey_traction_replay
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
 )
 install(
-  TARGETS traction_node
+  TARGETS traction_node replay_bag
+  DESTINATION lib/${PROJECT_NAME}
+)
+install(
+  PROGRAMS scripts/record_run.sh scripts/analyze_run.py
   DESTINATION lib/${PROJECT_NAME}
 )
 install(
@@ -66,7 +91,7 @@ install(
   DESTINATION share/${PROJECT_NAME}
 )
 
-## TESTS (ctest names start with software_ to match the CI filter on main)
+## TESTS (ctest names start with software_: the lab CI workflow, software-tests.yml, runs only those)
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   set(TEST_DATA_DIR "${PROJECT_SOURCE_DIR}/test/data")
@@ -83,6 +108,13 @@ if(BUILD_TESTING)
     target_compile_definitions(${t} PRIVATE TEST_DATA_DIR="${TEST_DATA_DIR}")
   endforeach()
 
+  # Writes a bag from the slip-ramp scenario, replays it, compares with software_traction_replay.
+  ament_add_gtest(software_replay_bag test/test_replay_bag.cpp TIMEOUT 120)
+  target_link_libraries(software_replay_bag rosey_traction_replay)
+  ament_target_dependencies(software_replay_bag ${NODE_DEPENDS} ${REPLAY_DEPENDS})
+  target_compile_definitions(software_replay_bag PRIVATE
+    TRACTION_YAML="${PROJECT_SOURCE_DIR}/config/traction.yaml")
+
   # Timing check, run by hand: build/rosey_traction/bench_estimator
   add_executable(bench_estimator test/bench_estimator.cpp)
   target_link_libraries(bench_estimator rosey_traction_core)
@@ -90,8 +122,10 @@ if(BUILD_TESTING)
   # Slip-ramp replay trace for checking and tuning, run by hand: build/rosey_traction/replay_sim
   add_executable(replay_sim test/replay_sim.cpp)
   target_link_libraries(replay_sim rosey_traction_core)
+  ament_target_dependencies(replay_sim ${NODE_DEPENDS} ${REPLAY_DEPENDS})
 endif()
 
 ament_export_include_directories(include/${PROJECT_NAME})
+ament_export_dependencies(${NODE_DEPENDS} ${REPLAY_DEPENDS})
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_package()

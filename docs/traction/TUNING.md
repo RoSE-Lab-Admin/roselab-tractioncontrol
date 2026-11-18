@@ -119,6 +119,41 @@ slip just above `s_max`, which is where the rover should spend its time once the
 `s_max - 0.03`, drop only once slip reaches `s_max`, stay at or above `k_min`, only rise while
 recovering, and be above 0.99 at the end.
 
+## Recording and replaying rover runs
+
+Record with the node in monitor mode (on the Pi, see `BENCH_CHECKLIST.md`):
+
+```
+ros2 run rosey_traction record_run.sh sandbox_flat_01 /mocap/topic   # Ctrl-C to stop
+```
+
+This writes `~/traction_bags/<date>_<time>_sandbox_flat_01/` with `bag/`, `params.yaml` (the
+node's parameters at the start) and `notes.txt`. It refuses to record if `enabled` is true.
+
+Replay offline through the same code the node runs (`TractionRunner`), at the node's rate in bag
+time. The same bag and parameters always give the same output. Try different settings with `--set`:
+
+```
+ros2 run rosey_traction replay_bag <run>/bag --params <run>/params.yaml --mocap-topic /mocap/topic
+ros2 run rosey_traction replay_bag <run>/bag --params <run>/params.yaml --set enabled=true \
+    --set kt_nm_per_a=[1.61,1.85,1.88,1.74] --set i0_a=[0.25,0.25,0.25,0.25] --out <run>/kt_test
+ros2 run rosey_traction analyze_run.py <run>/bag_replay
+```
+
+`replay_bag` writes `traction.csv` (one row per tick per wheel), `summary.txt` and, with a mocap
+topic, `mocap.csv`. `analyze_run.py` computes kinematic slip from mocap
+(`s = 1 - v / (r_s * omega)`, r_s = 0.158 m), compares it with `slip_est` (bias and RMSE, overall
+and for slip <= 0.35), counts false alarms and misses of the limiter, and plots slip, k and
+effort vs torque into `<folder>/analysis/`. It needs numpy and matplotlib only.
+
+The replay is open loop: in a monitor-mode bag the wheels never slowed, so `--set enabled=true`
+shows what k would have been, not how the rover would have moved.
+
+To try the tools without the rover, `build/rosey_traction/replay_sim --monitor --bag=/tmp/ramp
+--mocap=/mocap/rosey/pose` writes the slip-ramp scenario as a bag with ideal mocap. On it,
+`analyze_run.py` gives a slip_est RMSE of about 0.01 for slip <= 0.35, which is the estimator
+noise from 1% current noise.
+
 ## Not settled yet (needs the rover)
 
 - Reversing: no estimate while a wheel turns backwards. Testing will decide how reversing is handled.

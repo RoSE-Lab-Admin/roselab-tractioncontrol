@@ -1,0 +1,112 @@
+// TractionRunner: the input handling and per-tick logic of traction_node, without a ROS node.
+//
+// traction_node feeds it messages as they arrive and calls tick() from its timer. replay_bag
+// feeds it messages from a bag in bag-time order and calls tick() every 1/rate_hz of bag time.
+// Both go through this one class, so a replay steps TractionCore exactly as the node did.
+//
+// Parameters are read through a getter, so the node can declare them and the replay tool can
+// read them from a params YAML file with the same names, defaults and checks.
+//
+// IMU convention. The UM7 publishes on imu_link, which is mounted aligned with base_link
+// (URDF rpy 0 0 0), with the orientation converted to ENU (tf_ned_to_enu: true). In REP-103
+// base_link has x forward, y left, z up, so ZYX Euler angles from the quaternion give
+//   roll  = rotation about x,  pitch = rotation about y (positive pitch = nose DOWN).
+// The normal load uses tilt_cos = cos(roll) * cos(pitch) = 1 - 2 (qx^2 + qy^2), the vertical
+// component of the body z axis. On a pure incline this equals cos(pitch), and it does not
+// depend on which axis is called pitch. That matters because um7_driver remaps the quaternion
+// and swaps roll and pitch in its rpy output, and the mounting has not been checked on the
+// bench yet. The reported pitch is configurable (pitch_axis: "pitch" or "roll", pitch_sign)
+// until the Phase 4 tilt test settles it.
+//
+// Command timeout. The output goes to zero no later than cmd_timeout after the last input: the
+// input counts as fresh only while it is at most (cmd_timeout - one timer period) old, so the
+// last non-zero output is never older than cmd_timeout.
+
+#ifndef ROSEY_TRACTION__TRACTION_RUNNER_HPP_
+#define ROSEY_TRACTION__TRACTION_RUNNER_HPP_
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "control_msgs/msg/dynamic_joint_state.hpp"
+#include "geometry_msgs/msg/twist_stamped.hpp"
+#include "rclcpp/parameter_value.hpp"
+#include "rclcpp/time.hpp"
+#include "rosey_traction/traction_core.hpp"
+#include "rosey_traction_msgs/msg/traction_state.hpp"
+#include "sensor_msgs/msg/imu.hpp"
+
+namespace rosey_traction
+{
+
+struct RunnerConfig
+{
+  CoreConfig core;
+  double rate_hz = 10.0;
+  double stale_timeout = 0.5;  // [s] /dynamic_joint_states age limit
+  double cmd_timeout = 0.5;    // [s]
+  double imu_timeout = 0.5;    // [s]
+  std::string imu_topic = "/imu/data";
+  std::string pitch_axis = "pitch";
+  double pitch_sign = 1.0;
+};
+
+// Returns the value of parameter `name`, or `default_value` if it is not set. The node passes
+// rclcpp::Node::declare_parameter.
+using ParamGetter = std::function<rclcpp::ParameterValue(
+      const std::string & name, const rclcpp::ParameterValue & default_value)>;
+
+// Reads every traction_node parameter through `get` and checks it.
+// Throws std::invalid_argument with a description if a value is out of range.
+RunnerConfig loadRunnerConfig(const ParamGetter & get);
+
+struct TickResult
+{
+  CycleInput input;    // what TractionCore was given
+  CycleOutput output;  // what it returned, plus "no command yet" / "command timed out" warnings
+  geometry_msgs::msg::TwistStamped cmd;  // command to publish (header.stamp not set)
+};
+
+class TractionRunner
+{
+public:
+  explicit TractionRunner(const RunnerConfig & config);
+
+  // Message handlers. `now` is the receive time (node clock, or bag receive time in a replay).
+  void onJointStates(const control_msgs::msg::DynamicJointState & msg, const rclcpp::Time & now);
+  void onImu(const sensor_msgs::msg::Imu & msg, const rclcpp::Time & now);
+  void onCmd(const geometry_msgs::msg::TwistStamped & msg, const rclcpp::Time & now);
+
+  // One control cycle at time `now`, `dt` seconds after the previous one (0 for the first).
+  TickResult tick(const rclcpp::Time & now, double dt);
+
+  void setEnabled(bool enabled) {core_.setEnabled(enabled);}
+  const RunnerConfig & config() const {return config_;}
+  const TractionCore & core() const {return core_;}
+
+private:
+  RunnerConfig config_;
+  TractionCore core_;
+
+  std::unordered_map<std::string, size_t> wheel_index_;
+  std::vector<WheelInput> wheel_inputs_;
+  std::optional<rclcpp::Time> last_joint_time_;
+  bool joints_new_ = false;
+
+  double tilt_cos_ = 1.0;
+  double pitch_ = 0.0;
+  std::optional<rclcpp::Time> last_imu_time_;
+
+  std::optional<geometry_msgs::msg::TwistStamped> last_cmd_;
+  std::optional<rclcpp::Time> last_cmd_time_;
+};
+
+// /traction/state message for one tick.
+rosey_traction_msgs::msg::TractionState makeStateMsg(const CycleOutput & out, bool enabled);
+
+}  // namespace rosey_traction
+
+#endif  // ROSEY_TRACTION__TRACTION_RUNNER_HPP_
