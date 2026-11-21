@@ -438,3 +438,63 @@ TEST(TractionCore, EffortSourceMissingEffortGivesWarning)
   for (const auto & w : out.wheels) {EXPECT_FALSE(w.estimate_valid);}
   EXPECT_DOUBLE_EQ(out.scale, 1.0);
 }
+
+TEST(TractionCore, SteadySpeedWithAdvancingPositionIsNotFrozen)
+{
+  // At a steady speed the quantized velocity and current can repeat for many messages. The
+  // position keeps advancing, so this is live telemetry, not frozen.
+  const auto c = makeConfig();
+  TractionCore core(c);
+  auto in = makeInput(1.0, currentForSlip(c, 0.1));
+  for (int i = 0; i < 3 * c.frozen_cycles; ++i) {
+    for (auto & w : in.wheels) {
+      w.has_position = true;
+      w.position = 0.1 * i;
+    }
+    const auto out = core.step(in);
+    EXPECT_FALSE(hasWarning(out, "frozen")) << "message " << i;
+    EXPECT_TRUE(out.wheels[0].estimate_valid) << "message " << i;
+  }
+}
+
+TEST(TractionCore, PositionStuckWhileWheelTurnsIsFrozen)
+{
+  // One wheel reports omega = 1 rad/s but its position stops changing: frozen, even though the
+  // other values keep changing.
+  const auto c = makeConfig(true);
+  TractionCore core(c);
+  auto in = makeInput(1.0, currentForSlip(c, 0.1));
+  for (auto & w : in.wheels) {w.has_position = true;}
+  CycleOutput out;
+  for (int i = 0; i <= c.frozen_cycles; ++i) {
+    for (size_t j = 0; j < in.wheels.size(); ++j) {
+      in.wheels[j].current += 1e-3;                       // live-looking jitter
+      if (j != 1) {in.wheels[j].position = 0.1 * i;}      // front_right stuck at 0
+    }
+    out = core.step(in);
+    // The first message only sets the reference, so `frozen_cycles` stuck messages follow it.
+    if (i < c.frozen_cycles) {EXPECT_FALSE(hasWarning(out, "frozen")) << "message " << i;}
+  }
+  EXPECT_TRUE(hasWarning(out, "frozen"));
+  EXPECT_DOUBLE_EQ(out.scale, 1.0);
+
+  // Every wheel's position moves again: cleared.
+  for (auto & w : in.wheels) {w.position += 1.0;}
+  out = core.step(in);
+  EXPECT_FALSE(hasWarning(out, "frozen"));
+}
+
+TEST(TractionCore, StalledWheelIsNotFrozen)
+{
+  // A wheel that is physically stalled reports omega near 0 and a constant position; with the
+  // current changing that is real telemetry, not a frozen read.
+  const auto c = makeConfig();
+  TractionCore core(c);
+  auto in = makeInput(0.0, 2.0);
+  in.cmd_linear_x = 0.2;
+  for (auto & w : in.wheels) {w.has_position = true;}
+  for (int i = 0; i < 3 * c.frozen_cycles; ++i) {
+    for (auto & w : in.wheels) {w.current += 1e-3;}
+    EXPECT_FALSE(hasWarning(core.step(in), "frozen")) << "message " << i;
+  }
+}

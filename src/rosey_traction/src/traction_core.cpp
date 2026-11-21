@@ -81,23 +81,29 @@ bool TractionCore::updateFrozen(const CycleInput & in)
   // telemetry that froze at zero while the rover was told to drive.
   bool moving = in.have_command && std::abs(in.cmd_linear_x) > config_.moving_cmd_min;
   bool identical = true;
+  bool position_stuck = false;
+  // Exact comparison on purpose: live telemetry always jitters in the last digits.
+  // NaN compares equal to NaN here, so a stuck NaN also counts as frozen.
+  const auto same = [](double a, double b) {
+      return a == b || (std::isnan(a) && std::isnan(b));
+    };
   for (size_t i = 0; i < in.wheels.size(); ++i) {
     const auto & now = in.wheels[i];
     const auto & last = last_inputs_[i];
-    if (std::abs(now.omega) >= config_.omega_min) {moving = true;}
-    // Exact comparison on purpose: live telemetry always jitters in the last digits.
-    // NaN compares equal to NaN here, so a stuck NaN also counts as frozen.
-    const auto same = [](double a, double b) {
-        return a == b || (std::isnan(a) && std::isnan(b));
-      };
+    const bool turning = std::abs(now.omega) >= config_.omega_min;
+    if (turning) {moving = true;}
+    const bool position_known = now.has_position && last.has_position;
+    const bool position_same = position_known && same(now.position, last.position);
+    if (position_same && turning) {position_stuck = true;}
     if (now.present != last.present || !same(now.omega, last.omega) ||
-      !same(now.current, last.current))
+      !same(now.current, last.current) || (position_known && !position_same) ||
+      now.has_position != last.has_position)
     {
       identical = false;
     }
   }
   last_inputs_ = in.wheels;
-  frozen_count_ = (moving && identical) ? frozen_count_ + 1 : 0;
+  frozen_count_ = (position_stuck || (moving && identical)) ? frozen_count_ + 1 : 0;
   return frozen_count_ >= config_.frozen_cycles;
 }
 

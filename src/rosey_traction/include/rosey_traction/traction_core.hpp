@@ -37,10 +37,17 @@
 // counts as missing, like a missing current with kCurrent.
 //
 // Frozen telemetry: on a serial timeout the hardware read() keeps its old values, so the
-// broadcaster keeps publishing the same numbers. If, while the rover is moving (some wheel
-// has |omega| >= omega_min, or the command has |linear.x| > moving_cmd_min), frozen_cycles
-// consecutive new messages carry exactly the same velocity and current for every wheel, the
-// telemetry is treated as frozen.
+// broadcaster keeps publishing the same numbers. A new message counts toward "frozen" when
+//   (a) some wheel reports |omega| >= omega_min but its joint position did not change since the
+//       last message (it says it turns, but it does not move), or
+//   (b) the rover is moving (some wheel has |omega| >= omega_min, or the command has
+//       |linear.x| > moving_cmd_min) and every wheel's velocity, current and position are
+//       exactly the same as in the last message.
+// frozen_cycles such messages in a row mark the telemetry frozen. Position is what keeps a wheel
+// at a steady speed from looking frozen: encoder speed and the 10 mA current steps can repeat for
+// many messages, but the position keeps advancing. Without a position interface (has_position
+// false) only (b) applies, on velocity and current. A wheel that is physically stalled reports
+// omega near 0, so (a) does not fire for it.
 //
 // Scale k:
 //   - telemetry stale or frozen: k = 1, limiter reset
@@ -99,6 +106,8 @@ struct WheelInput
   double current = 0.0;     // [A]
   bool has_effort = false;  // the joint also has an effort interface
   double effort = 0.0;      // [N m], hardware effort (current * torque_constant), if has_effort
+  bool has_position = false;  // the joint also has a position interface
+  double position = 0.0;      // [rad], if has_position
 };
 
 struct CycleInput

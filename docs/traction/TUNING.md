@@ -63,7 +63,7 @@ dropping out at high slip, options are to scale the torque term by the local slo
 | `effort_offset_nm` | 0.0 | Subtracted from `|effort|` when `torque_source` is `"effort"`. | Set it from the bench (effort on a lifted wheel at no load) before switching to effort. |
 | `mass_kg` | 16.01 | Wheel load `W`. | Update if payload changes. |
 | `stale_timeout` | 0.5 s | `/dynamic_joint_states` older than this: `k = 1`, warning. | |
-| `frozen_cycles` | 10 | Identical telemetry for this many messages while moving: `k = 1`, warning. | Moving = a wheel above `omega_min` or `|linear.x| > moving_cmd_min`. |
+| `frozen_cycles` | 10 | This many frozen-looking messages in a row: `k = 1`, warning. A message looks frozen if a wheel reports a speed above `omega_min` but its joint position did not change, or if the rover is moving and every wheel's velocity, current and position are unchanged. | Moving = a wheel above `omega_min` or `|linear.x| > moving_cmd_min`. Position keeps a steady-speed wheel from looking frozen even when the quantized speed and current repeat. |
 | `moving_cmd_min` | 0.01 m/s | See `frozen_cycles`. | |
 | `cmd_timeout` | 0.5 s | Output goes to zero no later than this after the last `/cmd_vel`. | |
 | `imu_timeout` | 0.5 s | IMU older than this: flat ground assumed. | |

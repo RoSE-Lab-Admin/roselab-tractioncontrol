@@ -155,11 +155,13 @@ void TractionRunner::onJointStates(
     std::optional<double> velocity;
     std::optional<double> current;
     std::optional<double> effort;
+    std::optional<double> position;
     const size_t m = std::min(iv.interface_names.size(), iv.values.size());
     for (size_t k = 0; k < m; ++k) {
       if (iv.interface_names[k] == "velocity") {velocity = iv.values[k];}
       if (iv.interface_names[k] == "current") {current = iv.values[k];}
       if (iv.interface_names[k] == "effort") {effort = iv.values[k];}
+      if (iv.interface_names[k] == "position") {position = iv.values[k];}
     }
     auto & w = wheel_inputs_[it->second];
     w.present = velocity.has_value() && current.has_value();
@@ -167,6 +169,8 @@ void TractionRunner::onJointStates(
     w.current = current.value_or(0.0);
     w.has_effort = effort.has_value();
     w.effort = effort.value_or(0.0);
+    w.has_position = position.has_value();
+    w.position = position.value_or(0.0);
   }
   last_joint_time_ = now;
   joints_new_ = true;

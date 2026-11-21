@@ -167,9 +167,11 @@ repeat the two measurements and the timeout check, then set it back.
 
 ## 6. Frozen-telemetry guard at steady speed
 
-The node marks telemetry "frozen" after 10 identical messages while moving (0.67 s at 15 Hz). At
-a steady speed the quantized encoder speed and 10 mA current steps might repeat that long.
-Drive at a constant 0.15 m/s for 30 s on the stand, recording (`record_run.sh bench_steady`):
+The node marks telemetry "frozen" after 10 frozen-looking messages (0.67 s at 15 Hz). It now
+also compares joint position, so a wheel at steady speed should not trip it even if the quantized
+speed and 10 mA current steps repeat; a wheel that reports speed while its position stands still
+does trip it. Check both on the real encoders. Drive at a constant 0.15 m/s for 30 s on the
+stand, recording (`record_run.sh bench_steady`):
 
 ```
 ros2 topic echo /traction/state --field status

@@ -1,5 +1,5 @@
 // Writes the slip-ramp scenario (replay_scenario.hpp) as a bag, the way the node would see it:
-// at every scenario step one /dynamic_joint_states (velocity and current per wheel), one
+// at every scenario step one /dynamic_joint_states (position, velocity and current per wheel), one
 // /imu/data (flat) and one /cmd_vel message, all at the step time. With a mocap topic it also
 // writes a PoseStamped whose x advances at the true ground speed v = (1 - s_true) * r_s * omega,
 // so the kinematic slip from mocap equals the prescribed slip.
@@ -43,6 +43,7 @@ inline void writeScenarioBag(
   const int64_t step_ns = std::llround(1e9 / opt.rate_hz);
   const double dt = 1.0 / opt.rate_hz;
   double x = 0.0;
+  double wheel_angle = 0.0;  // joint position, advancing with omega like a real encoder
   for (size_t k = 0; k < rows.size(); ++k) {
     const auto & row = rows[k];
     const rclcpp::Time t(kBagStartNs + static_cast<int64_t>(k) * step_ns, RCL_ROS_TIME);
@@ -53,7 +54,7 @@ inline void writeScenarioBag(
       js.joint_names.push_back(core.wheels[i].joint_name);
       control_msgs::msg::InterfaceValue iv;
       iv.interface_names = {"position", "velocity", "current"};
-      iv.values = {0.0, row.omega, row.currents[i]};
+      iv.values = {wheel_angle, row.omega, row.currents[i]};
       js.interface_values.push_back(iv);
     }
     writer.write(js, "/dynamic_joint_states", t);
@@ -68,6 +69,7 @@ inline void writeScenarioBag(
     cmd.twist.linear.x = opt.cmd_x;
     writer.write(cmd, "/cmd_vel", t);
 
+    wheel_angle += row.omega * dt;
     if (!mocap_topic.empty()) {
       geometry_msgs::msg::PoseStamped pose;
       pose.header.stamp = t;
