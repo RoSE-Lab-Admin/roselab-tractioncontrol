@@ -84,6 +84,7 @@ install(
 )
 install(
   PROGRAMS scripts/record_run.sh scripts/analyze_run.py
+    scripts/fetch_mobility_data.py scripts/check_mobility_data.py
   DESTINATION lib/${PROJECT_NAME}
 )
 install(
