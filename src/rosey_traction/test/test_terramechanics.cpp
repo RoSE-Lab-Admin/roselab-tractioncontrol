@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -112,4 +113,128 @@ TEST(Terramechanics, EntryAngleOutOfRange)
   EXPECT_FALSE(rosey_traction::solveEntryAngle(1e6, 0.1, p).has_value());
   EXPECT_FALSE(rosey_traction::solveEntryAngle(std::nan(""), 0.1, p).has_value());
   EXPECT_FALSE(rosey_traction::torqueAt(1e6, 0.1, p).has_value());
+}
+
+// Phase 5b Step 7: Wong-Reece pressure form, use_theta_prime switch, named soil sets.
+
+TEST(Terramechanics, BekkerAndReeceAgreeAtFixedN)
+{
+  // With n1 = 0 the exponent N = n0 for every slip, so kappa = (kc/b + kphi)*1e3*b^N makes the
+  // two forms identical.
+  Params bekker;
+  bekker.n1 = 0.0;
+  Params reece = bekker;
+  reece.pressure_form = rosey_traction::PressureForm::kReece;
+  reece.kappa = (bekker.kc / bekker.b + bekker.kphi) * 1e3 * std::pow(bekker.b, bekker.n0);
+  ASSERT_TRUE(reece.validate().empty()) << reece.validate();
+  for (double thf_deg : {10.0, 20.0, 35.0, 60.0}) {
+    for (double s : {0.0, 0.1, 0.3, 0.6, 0.9}) {
+      const double thf = thf_deg * rosey_traction::kDegToRad;
+      const auto a = rosey_traction::wheelForces(thf, s, bekker);
+      const auto b = rosey_traction::wheelForces(thf, s, reece);
+      SCOPED_TRACE("thf=" + std::to_string(thf_deg) + " s=" + std::to_string(s));
+      EXPECT_NEAR(b.W, a.W, 1e-9 * std::abs(a.W));
+      EXPECT_NEAR(b.DP, a.DP, 1e-9 * std::max(std::abs(a.DP), 1.0));
+      EXPECT_NEAR(b.T, a.T, 1e-9 * std::abs(a.T));
+      EXPECT_NEAR(b.R, a.R, 1e-9 * std::abs(a.R));
+    }
+  }
+}
+
+TEST(Terramechanics, ValidateRejectsReeceWithoutKappa)
+{
+  Params p;
+  p.pressure_form = rosey_traction::PressureForm::kReece;
+  EXPECT_FALSE(p.validate().empty());
+  p.kappa = 26278.0;
+  EXPECT_TRUE(p.validate().empty());
+}
+
+TEST(Terramechanics, SoilSets)
+{
+  const auto ding = rosey_traction::soilSet("ding_wh2");
+  ASSERT_TRUE(ding.has_value());
+  EXPECT_EQ(ding->pressure_form, rosey_traction::PressureForm::kBekker);
+  EXPECT_DOUBLE_EQ(ding->kc, Params().kc);
+  EXPECT_DOUBLE_EQ(ding->K, Params().K);
+  EXPECT_TRUE(ding->use_theta_prime);
+
+  const auto m = rosey_traction::soilSet("mlss_hopkins");
+  ASSERT_TRUE(m.has_value());
+  EXPECT_TRUE(m->validate().empty()) << m->validate();
+  EXPECT_EQ(m->pressure_form, rosey_traction::PressureForm::kReece);
+  EXPECT_DOUBLE_EQ(m->kappa, 26278.0);
+  EXPECT_DOUBLE_EQ(m->n0, 0.874);
+  EXPECT_DOUBLE_EQ(m->n1, 0.590);
+  EXPECT_DOUBLE_EQ(m->c, 179.9);
+  EXPECT_DOUBLE_EQ(m->phi, 35.6 * rosey_traction::kDegToRad);
+  EXPECT_DOUBLE_EQ(m->K, 0.0328);
+  EXPECT_DOUBLE_EQ(m->c1, 0.336);
+  EXPECT_DOUBLE_EQ(m->c2, 0.247);
+  EXPECT_DOUBLE_EQ(m->c3, 0.0);
+  EXPECT_DOUBLE_EQ(m->b, 0.05158);
+  EXPECT_DOUBLE_EQ(m->r, Params().r);
+
+  EXPECT_FALSE(rosey_traction::soilSet("mlss").has_value());
+}
+
+TEST(Terramechanics, MlssHopkinsFiniteOverOperatingRange)
+{
+  const Params p = *rosey_traction::soilSet("mlss_hopkins");
+  for (double w = 20.0; w <= 60.0 + 1e-9; w += 5.0) {
+    for (int k = 0; k <= 12; ++k) {
+      const double s = 0.05 * k;
+      SCOPED_TRACE("W=" + std::to_string(w) + " s=" + std::to_string(s));
+      const auto thf = rosey_traction::solveEntryAngle(w, s, p);
+      ASSERT_TRUE(thf.has_value());
+      const auto f = rosey_traction::wheelForces(*thf, s, p);
+      EXPECT_TRUE(std::isfinite(f.W) && std::isfinite(f.DP) && std::isfinite(f.T));
+      EXPECT_NEAR(f.W, w, 1e-6 * w);
+      EXPECT_GT(f.T, 0.0);
+    }
+  }
+}
+
+// Reference points: Octave (rosey_terramechanics_octave.m functions with kEq = kappa*(r/b)^N for
+// the Reece form), checked by hand in Python.
+
+TEST(Terramechanics, ReeceNormalStressPoint)
+{
+  // theta 10 deg, theta_f 25 deg, s 0.2: N = 0.874 + 0.59*0.2 = 0.992,
+  // theta_m = (0.336 + 0.247*0.2)*25 = 9.64 deg, so 10 deg is on the front arc:
+  // sigma = 26278 * (0.1515/0.05158)^0.992 * (cos 10 - cos 25)^0.992.
+  const Params p = *rosey_traction::soilSet("mlss_hopkins");
+  const double d = rosey_traction::kDegToRad;
+  EXPECT_NEAR(rosey_traction::normalStress(10.0 * d, 25.0 * d, 0.2, p), 6130.42615921, 1e-6);
+  EXPECT_NEAR(rosey_traction::normalStress(3.0 * d, 25.0 * d, 0.2, p), 2524.0165422, 1e-6);
+}
+
+TEST(Terramechanics, NoThetaPrimeShearPoint)
+{
+  // Ding soil, theta 10 deg, theta_f 25 deg, s 0.2, sigma 5000 Pa, shear from theta_f:
+  // j = r_s*((thf - th) - (1 - s)*(sin thf - sin th)), tau = (c + sigma tan phi)(1 - exp(-j/K)).
+  Params p;
+  p.use_theta_prime = false;
+  const double d = rosey_traction::kDegToRad;
+  EXPECT_NEAR(
+    rosey_traction::shearStress(10.0 * d, 25.0 * d, 0.2, 5000.0, p), 1994.56128966, 1e-6);
+  // The lug tips (radius r + h) enter the soil before the rim, theta_f' > theta_f, so with
+  // theta_f' the shear starts earlier and the displacement and stress are larger.
+  p.use_theta_prime = true;
+  EXPECT_GT(rosey_traction::shearStress(10.0 * d, 25.0 * d, 0.2, 5000.0, p), 1995.0);
+}
+
+TEST(Terramechanics, MlssForcesMatchOctave)
+{
+  Params p = *rosey_traction::soilSet("mlss_hopkins");
+  const double thf = 25.0 * rosey_traction::kDegToRad;
+  auto f = rosey_traction::wheelForces(thf, 0.2, p);
+  EXPECT_NEAR(f.W, 12.536261227, 1e-8);
+  EXPECT_NEAR(f.DP, 1.14892575671, 1e-8);
+  EXPECT_NEAR(f.T, 0.580893685196, 1e-9);
+  p.use_theta_prime = false;
+  f = rosey_traction::wheelForces(thf, 0.2, p);
+  EXPECT_NEAR(f.W, 12.2308249687, 1e-8);
+  EXPECT_NEAR(f.DP, -0.252099706699, 1e-8);
+  EXPECT_NEAR(f.T, 0.353250931062, 1e-9);
 }

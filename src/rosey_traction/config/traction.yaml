@@ -31,9 +31,24 @@ traction_node:
     # Reported pitch only (load uses the full tilt). Settle in the Phase 4 tilt test.
     pitch_axis: "pitch"            # "pitch" or "roll"
     pitch_sign: 1.0                # REP-103: positive pitch = nose down
-    # Terramechanics (RoSEy wheel + Ding soil), same as the Octave script.
+    # Terramechanics: RoSEy wheel and a named soil set, same model as the Octave script.
     # r = 0.1515 m is the model radius (Hopkins); diff_drive uses wheel_radius 0.150. Kept separate.
     wheel: {r: 0.1515, b: 0.05158, h: 0.013, lambda_s: 0.5}
-    soil:  {kc: 15.6, kphi: 2407.4, n0: 0.81, n1: 1.16, c: 250.0, phi_deg: 31.9, K: 0.011,
-            c1: 0.5, c2: -0.3, c3: 0.0}
+    # soil_set picks one of soil_sets below. The slip limits (s_max, s_min) come from the compiled
+    # slip_table.h, generated for ding_wh2, whichever set is chosen here.
+    soil_set: "ding_wh2"
+    # true: shear displacement starts where the lug tips enter the soil (theta_f', Ding 2009
+    # Eq. 17), validated against Ding's Wh2 data. false: starts at theta_f (Hopkins Eq. 3.13),
+    # for comparison only.
+    use_theta_prime: true
+    soil_sets:
+      # Ding 2011 Table 2, n0/n1/K fitted from Ding 2009 Wh2. Bekker form, kc in kPa/m^(n-1),
+      # kphi in kPa/m^n.
+      ding_wh2: {pressure_form: "bekker", kc: 15.6, kphi: 2407.4, n0: 0.81, n1: 1.16, c: 250.0,
+                 phi_deg: 31.9, K: 0.011, c1: 0.5, c2: -0.3, c3: 0.0}
+      # CSM-LHT-T-30 (MLSS) nominal set, Hopkins dissertation Table 6.4. Wong-Reece form,
+      # kappa in Pa. phi from Jehn's triaxial tests at 90% relative density; n0, n1, K, c1 (a1),
+      # c2 (a2) approximate, from Hopkins' mobility testing.
+      mlss_hopkins: {pressure_form: "reece", kappa_pa: 26278.0, n0: 0.874, n1: 0.590, c: 179.9,
+                     phi_deg: 35.6, K: 0.0328, c1: 0.336, c2: 0.247, c3: 0.0}
     n_int: 60

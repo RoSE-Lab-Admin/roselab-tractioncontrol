@@ -153,3 +153,56 @@ TEST(ReplayBag, ParamsFromYamlWithOverrides)
   EXPECT_THROW(
     rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"kp"}), std::invalid_argument);
 }
+
+TEST(ReplayBag, SoilSetFromYaml)
+{
+  using rosey_traction::Params;
+  using rosey_traction::PressureForm;
+  // Default: ding_wh2, identical to the built-in Params the golden tests use.
+  std::vector<std::string> unused;
+  auto c = rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {}, &unused);
+  EXPECT_TRUE(unused.empty());  // every soil_sets entry in the file is read
+  const Params d;
+  const Params & m = c.core.model;
+  EXPECT_EQ(c.soil_set, "ding_wh2");
+  EXPECT_EQ(m.pressure_form, PressureForm::kBekker);
+  EXPECT_TRUE(m.use_theta_prime);
+  EXPECT_DOUBLE_EQ(m.kc, d.kc);
+  EXPECT_DOUBLE_EQ(m.kphi, d.kphi);
+  EXPECT_DOUBLE_EQ(m.n0, d.n0);
+  EXPECT_DOUBLE_EQ(m.n1, d.n1);
+  EXPECT_DOUBLE_EQ(m.c, d.c);
+  EXPECT_DOUBLE_EQ(m.phi, d.phi);
+  EXPECT_DOUBLE_EQ(m.K, d.K);
+  EXPECT_DOUBLE_EQ(m.c1, d.c1);
+  EXPECT_DOUBLE_EQ(m.c2, d.c2);
+  EXPECT_DOUBLE_EQ(m.b, d.b);
+
+  // Selected by name: the file's values equal the built-in set.
+  c = rosey_traction::loadRunnerConfigFromYaml(
+    TRACTION_YAML, {"soil_set=mlss_hopkins", "use_theta_prime=false"});
+  const Params h = *rosey_traction::soilSet("mlss_hopkins");
+  EXPECT_EQ(c.soil_set, "mlss_hopkins");
+  EXPECT_EQ(c.core.model.pressure_form, PressureForm::kReece);
+  EXPECT_FALSE(c.core.model.use_theta_prime);
+  EXPECT_DOUBLE_EQ(c.core.model.kappa, h.kappa);
+  EXPECT_DOUBLE_EQ(c.core.model.n0, h.n0);
+  EXPECT_DOUBLE_EQ(c.core.model.n1, h.n1);
+  EXPECT_DOUBLE_EQ(c.core.model.c, h.c);
+  EXPECT_DOUBLE_EQ(c.core.model.phi, h.phi);
+  EXPECT_DOUBLE_EQ(c.core.model.K, h.K);
+  EXPECT_DOUBLE_EQ(c.core.model.c1, h.c1);
+  EXPECT_DOUBLE_EQ(c.core.model.c2, h.c2);
+
+  // One value of a set overridden.
+  c = rosey_traction::loadRunnerConfigFromYaml(
+    TRACTION_YAML, {"soil_set=mlss_hopkins", "soil_sets.mlss_hopkins.K=0.02"});
+  EXPECT_DOUBLE_EQ(c.core.model.K, 0.02);
+
+  EXPECT_THROW(
+    rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"soil_set=mlss"}),
+    std::invalid_argument);
+  EXPECT_THROW(
+    rosey_traction::loadRunnerConfigFromYaml(
+      TRACTION_YAML, {"soil_sets.ding_wh2.pressure_form=wong"}), std::invalid_argument);
+}

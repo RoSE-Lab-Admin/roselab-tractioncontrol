@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -50,6 +51,35 @@ bool within(const std::optional<rclcpp::Time> & t, const rclcpp::Time & now, dou
   return t.has_value() && (now - *t).seconds() <= s;
 }
 
+// One soil set's parameters, soil_sets.<name>.*, with the built-in set as defaults.
+// kc and kphi are read for the Bekker form, kappa_pa for the Wong-Reece form.
+Params loadSoilSet(const ParamGetter & get, const std::string & name)
+{
+  Params p = *soilSet(name);
+  const std::string pre = "soil_sets." + name + ".";
+  const auto form = getString(
+    get, pre + "pressure_form", p.pressure_form == PressureForm::kReece ? "reece" : "bekker");
+  if (form == "bekker") {
+    p.pressure_form = PressureForm::kBekker;
+    p.kc = getDouble(get, pre + "kc", p.kc);
+    p.kphi = getDouble(get, pre + "kphi", p.kphi);
+  } else if (form == "reece") {
+    p.pressure_form = PressureForm::kReece;
+    p.kappa = getDouble(get, pre + "kappa_pa", p.kappa);
+  } else {
+    throw std::invalid_argument(pre + "pressure_form must be \"bekker\" or \"reece\"");
+  }
+  p.n0 = getDouble(get, pre + "n0", p.n0);
+  p.n1 = getDouble(get, pre + "n1", p.n1);
+  p.c = getDouble(get, pre + "c", p.c);
+  p.phi = getDouble(get, pre + "phi_deg", p.phi / kDegToRad) * kDegToRad;
+  p.K = getDouble(get, pre + "K", p.K);
+  p.c1 = getDouble(get, pre + "c1", p.c1);
+  p.c2 = getDouble(get, pre + "c2", p.c2);
+  p.c3 = getDouble(get, pre + "c3", p.c3);
+  return p;
+}
+
 }  // namespace
 
 RunnerConfig loadRunnerConfig(const ParamGetter & get)
@@ -83,21 +113,27 @@ RunnerConfig loadRunnerConfig(const ParamGetter & get)
   r.pitch_axis = getString(get, "pitch_axis", "pitch");
   r.pitch_sign = getDouble(get, "pitch_sign", 1.0);
 
+  // Soil: soil_set names one of the sets under soil_sets.<name>.*; every set is declared so
+  // the YAML can list them all. Built-in values (soilSet()) are the defaults.
+  const auto soil_set_name = getString(get, "soil_set", "ding_wh2");
+  std::optional<Params> chosen;
+  for (const auto & name : soilSetNames()) {
+    const Params s = loadSoilSet(get, name);
+    if (name == soil_set_name) {chosen = s;}
+  }
+  if (!chosen) {
+    std::string names;
+    for (const auto & n : soilSetNames()) {names += (names.empty() ? "\"" : ", \"") + n + "\"";}
+    throw std::invalid_argument("soil_set must be one of " + names);
+  }
+  r.soil_set = soil_set_name;
+  c.model = *chosen;
   Params & p = c.model;
   p.r = getDouble(get, "wheel.r", p.r);
   p.b = getDouble(get, "wheel.b", p.b);
   p.h = getDouble(get, "wheel.h", p.h);
   p.lambda_s = getDouble(get, "wheel.lambda_s", p.lambda_s);
-  p.kc = getDouble(get, "soil.kc", p.kc);
-  p.kphi = getDouble(get, "soil.kphi", p.kphi);
-  p.n0 = getDouble(get, "soil.n0", p.n0);
-  p.n1 = getDouble(get, "soil.n1", p.n1);
-  p.c = getDouble(get, "soil.c", p.c);
-  p.phi = getDouble(get, "soil.phi_deg", p.phi / kDegToRad) * kDegToRad;
-  p.K = getDouble(get, "soil.K", p.K);
-  p.c1 = getDouble(get, "soil.c1", p.c1);
-  p.c2 = getDouble(get, "soil.c2", p.c2);
-  p.c3 = getDouble(get, "soil.c3", p.c3);
+  p.use_theta_prime = getBool(get, "use_theta_prime", p.use_theta_prime);
   p.n_int = static_cast<int>(getInt(get, "n_int", static_cast<int64_t>(p.n_int)));
 
   c.limiter.enabled = enabled;

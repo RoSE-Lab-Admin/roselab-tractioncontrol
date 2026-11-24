@@ -19,6 +19,9 @@ std::string Params::validate() const
   if (!(K > 0.0)) {err << "K must be > 0. ";}
   if (n_int < 2 || n_int % 2 != 0) {err << "n_int must be even and >= 2. ";}
   if (!(thf_max > 1e-4 && thf_max < kPi / 2.0)) {err << "thf_max must be in (1e-4, pi/2). ";}
+  if (pressure_form == PressureForm::kReece && !(kappa > 0.0)) {
+    err << "kappa must be > 0 for the Wong-Reece pressure form. ";
+  }
   return err.str();
 }
 
@@ -34,7 +37,9 @@ double normalStress(double th, double thf, double s, const Params & p)
   const double N = sinkageExponent(s, p);
   const double thr = p.c3 * thf;
   const double thm = (p.c1 + p.c2 * s) * thf;
-  const double k_eq = (p.kc / p.b + p.kphi) * 1e3 * std::pow(p.r, N);   // kPa -> Pa
+  const double k_eq = (p.pressure_form == PressureForm::kReece) ?
+    p.kappa * std::pow(p.r / p.b, N) :
+    (p.kc / p.b + p.kphi) * 1e3 * std::pow(p.r, N);   // kPa -> Pa
   if (th >= thm) {
     // front region: theta_m <= theta <= theta_f
     return k_eq * std::pow(std::max(std::cos(th) - std::cos(thf), 0.0), N);
@@ -44,11 +49,14 @@ double normalStress(double th, double thf, double s, const Params & p)
   return k_eq * std::pow(std::max(std::cos(th_eq) - std::cos(thf), 0.0), N);
 }
 
-// shearStress, evaluated at one angle (useThetaPrime = true)
+// shearStress, evaluated at one angle
 double shearStress(double th, double thf, double s, double sig, const Params & p)
 {
-  const double z = p.r * (1.0 - std::cos(thf));
-  const double th1 = std::acos(std::min((p.r - z) / p.Rj(), 1.0));
+  double th1 = thf;
+  if (p.use_theta_prime) {
+    const double z = p.r * (1.0 - std::cos(thf));
+    th1 = std::acos(std::min((p.r - z) / p.Rj(), 1.0));
+  }
   const double j = p.rs() * ((th1 - th) - (1.0 - s) * (std::sin(th1) - std::sin(th)));
   return (p.c + sig * std::tan(p.phi)) * (1.0 - std::exp(-j / p.K));
 }
@@ -127,6 +135,33 @@ std::optional<double> torqueAt(double w, double s, const Params & p, double tol)
     return std::nullopt;
   }
   return wheelForces(*thf, s, p).T;
+}
+
+std::optional<Params> soilSet(const std::string & name)
+{
+  Params p;
+  if (name == "ding_wh2") {
+    return p;
+  }
+  if (name == "mlss_hopkins") {
+    p.pressure_form = PressureForm::kReece;
+    p.kappa = 26278.0;
+    p.n0 = 0.874;
+    p.n1 = 0.590;
+    p.c = 179.9;
+    p.phi = 35.6 * kDegToRad;
+    p.K = 0.0328;
+    p.c1 = 0.336;
+    p.c2 = 0.247;
+    p.c3 = 0.0;
+    return p;
+  }
+  return std::nullopt;
+}
+
+std::vector<std::string> soilSetNames()
+{
+  return {"ding_wh2", "mlss_hopkins"};
 }
 
 }  // namespace rosey_traction

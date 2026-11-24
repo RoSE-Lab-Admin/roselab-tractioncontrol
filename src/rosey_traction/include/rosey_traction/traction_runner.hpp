@@ -52,6 +52,9 @@ struct RunnerConfig
   std::string imu_topic = "/imu/data";
   std::string pitch_axis = "pitch";
   double pitch_sign = 1.0;
+  // Name of the soil set in core.model. The slip limits (s_max, s_min) always come from the
+  // compiled slip_table.h, which is generated for ding_wh2.
+  std::string soil_set = "ding_wh2";
 };
 
 // Returns the value of parameter `name`, or `default_value` if it is not set. The node passes

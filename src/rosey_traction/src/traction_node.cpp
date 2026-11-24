@@ -93,6 +93,15 @@ public:
       get_logger(), "traction_node: %zu wheels, %.1f Hz, imu '%s', mass %.2f kg, torque from %s",
       config.core.wheels.size(), config.rate_hz, config.imu_topic.c_str(), config.core.mass_kg,
       config.core.torque_source == TorqueSource::kEffort ? "effort interface" : "motor current");
+    RCLCPP_INFO(
+      get_logger(), "soil set '%s' (%s pressure form), shear from %s", config.soil_set.c_str(),
+      config.core.model.pressure_form == PressureForm::kReece ? "Wong-Reece" : "Bekker",
+      config.core.model.use_theta_prime ? "theta_f' (lug entry)" : "theta_f");
+    if (config.soil_set != "ding_wh2") {
+      RCLCPP_WARN(
+        get_logger(), "slip limits s_max and s_min still come from slip_table.h, generated for "
+        "ding_wh2; they do not match soil set '%s'", config.soil_set.c_str());
+    }
     logMode();
   }
 

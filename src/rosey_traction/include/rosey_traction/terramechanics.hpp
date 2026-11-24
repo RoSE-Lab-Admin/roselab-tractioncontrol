@@ -2,15 +2,17 @@
 //
 // Port of docs/traction/reference/rosey_terramechanics_octave.m (functions section).
 // Model: Ding et al. 2009 (IROS), Eqs. 16 to 22.
-//   Normal stress: Bekker pressure-sinkage with Wong-Reece stress distribution.
+//   Normal stress: Bekker pressure-sinkage with Wong-Reece stress distribution (default), or
+//                  the Wong-Reece pressure form used by Hopkins (dissertation Eq. 3.6).
 //   Shear stress:  Janosi-Hanamoto, shearing radius r_s = r + lambda_s*h.
-//   Grousers:      lug-entry angle theta_f' (Ding Eq. 17) in the shear displacement.
+//   Grousers:      lug-entry angle theta_f' (Ding Eq. 17) in the shear displacement (default),
+//                  or shear starting at theta_f as in Hopkins Eq. 3.13 (use_theta_prime false).
 //
-// The Octave script has switches useSlipSinkage and useThetaPrime. This port implements the
-// validated variant only (both true), which is also what make_golden.m uses.
+// The Octave script's useSlipSinkage switch is not ported: N = n0 + n1*s always.
+// The defaults are the validated variant that make_golden.m uses.
 //
 // Units: SI (m, N, Pa, rad). kc and kphi keep the Octave units (kPa based); the 1e3 factor
-// is applied inside normalStress exactly as in the script.
+// is applied inside normalStress exactly as in the script. kappa is in Pa.
 //
 // No ROS includes: this file must stay plain C++17.
 
@@ -26,6 +28,12 @@ namespace rosey_traction
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
+
+// Pressure-sinkage form of the front-arc normal stress, sigma = k_eq * (cos th - cos thf)^N:
+//   kBekker: k_eq = (kc/b + kphi) * 1e3 * r^N         (Ding 2009 Eq. 20)
+//   kReece:  k_eq = kappa * (r/b)^N                   (Wong-Reece, Hopkins Eq. 3.6)
+// The two agree when (kc/b + kphi) * 1e3 = kappa / b^N at the same N.
+enum class PressureForm {kBekker, kReece};
 
 struct Params
 {
@@ -46,6 +54,11 @@ struct Params
   double c1 = 0.5;            // max stress angle coefficient [-]
   double c2 = -0.3;           // max stress angle slip coefficient [-]
   double c3 = 0.0;            // exit angle constant, theta_r = c3*theta_f [-]
+  PressureForm pressure_form = PressureForm::kBekker;
+  double kappa = 0.0;         // Wong-Reece pressure modulus [Pa], used only with kReece
+
+  // Model options
+  bool use_theta_prime = true;  // false: shear displacement starts at theta_f (Hopkins Eq. 3.13)
 
   // Numerics
   int n_int = 60;                     // Simpson intervals, must be even
@@ -73,7 +86,9 @@ double sinkageExponent(double s, const Params & p);
 // Normal stress sigma(theta) [Pa] (Ding 2009 Eq. 20).
 double normalStress(double th, double thf, double s, const Params & p);
 
-// Shear stress tau(theta) [Pa] for a given normal stress sig (Ding 2009 Eq. 21, with theta_f').
+// Shear stress tau(theta) [Pa] for a given normal stress sig (Ding 2009 Eq. 21). The shear
+// displacement starts at theta_f' (lug tips entering the soil) or, with use_theta_prime false,
+// at theta_f.
 double shearStress(double th, double thf, double s, double sig, const Params & p);
 
 // W, DP, T, FT, R for entry angle thf and slip s (Ding 2009 Eq. 22).
@@ -93,6 +108,17 @@ std::optional<double> solveEntryAngle(
 
 // Torque at load w and slip s: solveEntryAngle, then wheelForces. nullopt if out of range.
 std::optional<double> torqueAt(double w, double s, const Params & p, double tol = 1e-10);
+
+// Named soil sets. Each returns Params with the RoSEy wheel and that soil:
+//   "ding_wh2":     the defaults above (Ding 2011 Table 2, n0/n1/K fitted from Ding 2009 Wh2),
+//                   Bekker form.
+//   "mlss_hopkins": CSM-LHT-T-30 nominal set from Hopkins' dissertation Table 6.4, Wong-Reece
+//                   form: kappa 26278 Pa, n0 0.874, n1 0.590, c 179.9 Pa, phi 35.6 deg,
+//                   K 0.0328 m, c1 = a1 = 0.336, c2 = a2 = 0.247, c3 = 0.
+//                   b stays 0.05158 m (Hopkins uses 0.0516).
+// nullopt for an unknown name.
+std::optional<Params> soilSet(const std::string & name);
+std::vector<std::string> soilSetNames();
 
 }  // namespace rosey_traction
 
