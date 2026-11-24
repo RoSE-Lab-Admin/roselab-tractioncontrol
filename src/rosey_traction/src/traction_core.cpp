@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "rosey_traction/current_to_torque.hpp"
+#include "rosey_traction/slip_table_gen.hpp"
 #include "rosey_traction/slip_table_lookup.hpp"
 
 namespace rosey_traction
@@ -14,7 +15,35 @@ namespace rosey_traction
 namespace
 {
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+
+SlipLimits makeLimits(const CoreConfig & c)
+{
+  SlipTableSpec spec;
+  spec.mass_kg = c.mass_kg;
+  spec.gravity = c.gravity;
+  return SlipLimits(generateSlipTable(c.model, spec));
+}
 }  // namespace
+
+std::vector<double> wheelLoads(const CoreConfig & c, double tilt_cos, double pitch)
+{
+  const double mg = c.mass_kg * c.gravity;
+  const double L = c.wheelbase_m;
+  const double a_r = c.com_x_from_rear_axle_m;
+  const double a_f = L - a_r;
+  const double sin_up = c.load_transfer ? std::sin(-pitch) : 0.0;
+  const double total = mg * tilt_cos;
+  const double front = std::clamp(mg * (a_r * tilt_cos - c.com_height_m * sin_up) / L, 0.0, total);
+  const double rear = std::clamp(mg * (a_f * tilt_cos + c.com_height_m * sin_up) / L, 0.0, total);
+  int n_front = 0;
+  for (const auto & w : c.wheels) {n_front += w.front ? 1 : 0;}
+  const int n_rear = static_cast<int>(c.wheels.size()) - n_front;
+  std::vector<double> loads;
+  for (const auto & w : c.wheels) {
+    loads.push_back(w.front ? front / n_front : rear / n_rear);
+  }
+  return loads;
+}
 
 std::string CoreConfig::validate() const
 {
@@ -24,7 +53,17 @@ std::string CoreConfig::validate() const
     if (!(w.kt > 0.0)) {return "kt must be > 0 for " + w.joint_name;}
     if (!(w.i0 >= 0.0)) {return "i0 must be >= 0 for " + w.joint_name;}
   }
+  int n_front = 0;
+  for (const auto & w : wheels) {n_front += w.front ? 1 : 0;}
+  if (n_front == 0 || n_front == static_cast<int>(wheels.size())) {
+    return "need at least one front and one rear wheel";
+  }
   if (!(mass_kg > 0.0)) {return "mass_kg must be > 0";}
+  if (!(wheelbase_m > 0.0)) {return "wheelbase_m must be > 0";}
+  if (!(com_x_from_rear_axle_m > 0.0 && com_x_from_rear_axle_m < wheelbase_m)) {
+    return "com_x_from_rear_axle_m must be between 0 and wheelbase_m";
+  }
+  if (!(com_height_m >= 0.0)) {return "com_height_m must be >= 0";}
   if (!(gravity > 0.0)) {return "gravity must be > 0";}
   if (!(omega_min >= 0.0)) {return "omega_min must be >= 0";}
   if (!(turn_bypass_threshold >= 0.0)) {return "turn_bypass_threshold must be >= 0";}
@@ -52,6 +91,7 @@ std::string CycleOutput::status() const
 TractionCore::TractionCore(const CoreConfig & config)
 : config_(config),
   estimator_(config.model),
+  limits_(makeLimits(config)),
   limiter_(config.limiter),
   warm_(config.wheels.size()),
   last_inputs_(config.wheels.size())
@@ -148,7 +188,7 @@ CycleOutput TractionCore::step(const CycleInput & in)
   } else {
     out.warnings.push_back("imu stale, pitch = 0");
   }
-  const double load = config_.mass_kg * config_.gravity * tilt_cos / static_cast<double>(n);
+  const std::vector<double> loads = wheelLoads(config_, tilt_cos, out.pitch);
 
   // Per-wheel estimate.
   double error = kNaN;
@@ -157,11 +197,12 @@ CycleOutput TractionCore::step(const CycleInput & in)
     const auto & cfg = config_.wheels[i];
     auto & w = out.wheels[i];
     w.joint_name = cfg.joint_name;
+    const double load = loads[i];
     w.load = load;
     w.effort_reported = kNaN;
     w.slip_est = kNaN;
     w.theta_f = kNaN;
-    w.s_max = sMax(load);
+    w.s_max = limits_.sMax(load);
     const auto t_max = (load > 0.0) ? torqueAt(load, w.s_max, config_.model) : std::nullopt;
     w.t_max = t_max ? *t_max : kNaN;
 

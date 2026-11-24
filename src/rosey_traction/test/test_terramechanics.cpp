@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "csv.hpp"
+#include "octave_reference.hpp"
 #include "rosey_traction/terramechanics.hpp"
 
 using rosey_traction::Params;
@@ -15,12 +16,12 @@ using rosey_traction::Params;
 namespace
 {
 
-Params roseyParams() {return Params();}
+Params roseyParams() {return test_ref::octaveParams();}
 
 // Ding Wh2 wheel as in make_golden.m (h = 15 mm), same soil.
 Params dingParams()
 {
-  Params p;
+  Params p = test_ref::octaveParams();
   p.r = 0.15735;
   p.b = 0.165;
   p.h = 0.015;
@@ -237,4 +238,44 @@ TEST(Terramechanics, MlssForcesMatchOctave)
   EXPECT_NEAR(f.W, 12.2308249687, 1e-8);
   EXPECT_NEAR(f.DP, -0.252099706699, 1e-8);
   EXPECT_NEAR(f.T, 0.353250931062, 1e-9);
+}
+
+// Grouser passive force (Hopkins Eq. 3.4).
+
+TEST(Terramechanics, GrouserPassiveForcePoint)
+{
+  // MLSS, theta_f 25 deg: z = r(1 - cos thf) = 14.19 mm, N_active = thf*18/(2 pi) = 1.25,
+  // phi_mod = atan(2/3 tan 35.6) = 25.51 deg, Nq = 13.464, Nc = 26.115,
+  // F = 1.25 * b * h * (2/3*179.9*Nc + 1801*9.81*0.6*z*Nq). Computed by hand in Python.
+  const Params p = *rosey_traction::soilSet("mlss_hopkins");
+  EXPECT_NEAR(rosey_traction::grouserPassiveForce(25.0 * rosey_traction::kDegToRad, p),
+    4.32329798951, 1e-9);
+}
+
+TEST(Terramechanics, GrouserPassiveOptions)
+{
+  Params off = *rosey_traction::soilSet("mlss_hopkins");
+  Params dp = off;
+  dp.grouser_passive = rosey_traction::GrouserPassive::kDrawbar;
+  Params both = off;
+  both.grouser_passive = rosey_traction::GrouserPassive::kDrawbarAndTorque;
+  const double thf = 25.0 * rosey_traction::kDegToRad;
+  const auto f0 = rosey_traction::wheelForces(thf, 0.2, off);
+  const auto f1 = rosey_traction::wheelForces(thf, 0.2, dp);
+  const auto f2 = rosey_traction::wheelForces(thf, 0.2, both);
+  const double fp = 4.32329798951;
+  EXPECT_EQ(f0.F_passive, 0.0);
+  EXPECT_NEAR(f1.F_passive, fp, 1e-9);
+  EXPECT_NEAR(f1.DP, f0.DP + fp, 1e-9);
+  EXPECT_DOUBLE_EQ(f1.T, f0.T);
+  EXPECT_NEAR(f2.DP, f0.DP + fp, 1e-9);
+  EXPECT_NEAR(f2.T, f0.T + fp * (0.1515 + 0.013 / 2.0), 1e-9);
+  for (const auto & f : {f1, f2}) {   // vertical load and gross tractive force unchanged
+    EXPECT_DOUBLE_EQ(f.W, f0.W);
+    EXPECT_DOUBLE_EQ(f.FT, f0.FT);
+  }
+  // Needs a density: ding_wh2 has none.
+  Params ding = test_ref::octaveParams();
+  ding.grouser_passive = rosey_traction::GrouserPassive::kDrawbar;
+  EXPECT_FALSE(ding.validate().empty());
 }

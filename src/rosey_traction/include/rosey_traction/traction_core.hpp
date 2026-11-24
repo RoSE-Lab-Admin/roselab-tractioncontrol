@@ -5,9 +5,20 @@
 // Per wheel (wheels are matched to telemetry by joint name in the node, never by index):
 //   T   = Kt * (|I| - I0) * sign(omega)             (torque_source = kCurrent, the default)
 //   T   = (|effort| - effort_offset) * sign(omega)   (torque_source = kEffort)
-//   W   = m * g * tilt_cos / n_wheels                         (equal split for now)
+//   W   = per-wheel load from the COM position (wheelLoads below)
 //   (theta_f, s) = SlipEstimator::estimate(W, T), warm-started from the wheel's last valid result
-//   s_max = sMax(W),  t_max = torqueAt(W, s_max)
+//   s_max = limits.sMax(W),  t_max = torqueAt(W, s_max)
+// The slip limits are generated once at construction from the configured model and mass
+// (generateSlipTable), so they always match the soil set and wheel in use.
+//
+// Load per wheel (L = wheelbase, a_r = COM ahead of the rear axle, a_f = L - a_r,
+// h = COM height, tilt_cos from the IMU, alpha = nose-up pitch = -pitch, REP-103):
+//   front axle = m*g*(a_r*tilt_cos - h*sin(alpha)) / L
+//   rear axle  = m*g*(a_f*tilt_cos + h*sin(alpha)) / L
+// The sin terms are used only with load_transfer (default false until the tilt test settles
+// pitch_axis and pitch_sign); without it alpha = 0, the static split. Each axle load is clamped to
+// [0, m*g*tilt_cos] (the front axle reaches 0 at static tip-over, atan(a_r/h) uphill) and split
+// equally between that axle's wheels.
 // No estimate this cycle (estimate_valid = false) when:
 //   - telemetry is stale, missing or frozen
 //   - |omega| < omega_min
@@ -62,6 +73,7 @@
 #include <vector>
 
 #include "rosey_traction/slip_estimator.hpp"
+#include "rosey_traction/slip_table_lookup.hpp"
 #include "rosey_traction/terramechanics.hpp"
 #include "rosey_traction/traction_limiter.hpp"
 
@@ -79,13 +91,20 @@ struct WheelConfig
   std::string joint_name;
   double kt = 1.77;    // wheel torque per amp [N m/A]
   double i0 = 0.15;    // no-load current [A]
+  bool front = true;   // on the front axle (false: rear axle)
 };
 
 struct CoreConfig
 {
   std::vector<WheelConfig> wheels;
+  // Vehicle. The defaults are the Octave reference rover (16.01 kg, COM centered between the
+  // axles); traction.yaml selects a vehicle preset (rosey_urdf by default).
   double mass_kg = 16.01;
   double gravity = 9.81;
+  double wheelbase_m = 0.3762;             // axle to axle
+  double com_x_from_rear_axle_m = 0.1881;  // COM ahead of the rear axle
+  double com_height_m = 0.2716;            // COM above the ground plane, used with load_transfer
+  bool load_transfer = false;              // front/rear load transfer from pitch
   double omega_min = 0.05;              // [rad/s]
   double turn_bypass_threshold = 0.05;  // [rad/s]
   double moving_cmd_min = 0.01;         // [m/s], command above this counts as moving (frozen guard)
@@ -153,6 +172,10 @@ struct CycleOutput
   std::string status() const;
 };
 
+// Load on each wheel [N], same order as config.wheels. pitch is REP-103 (positive nose down),
+// used only with config.load_transfer.
+std::vector<double> wheelLoads(const CoreConfig & config, double tilt_cos, double pitch);
+
 class TractionCore
 {
 public:
@@ -164,12 +187,14 @@ public:
   void setEnabled(bool enabled);
   const CoreConfig & config() const {return config_;}
   const TractionLimiter & limiter() const {return limiter_;}
+  const SlipLimits & limits() const {return limits_;}
 
 private:
   bool updateFrozen(const CycleInput & in);
 
   CoreConfig config_;
   SlipEstimator estimator_;
+  SlipLimits limits_;
   TractionLimiter limiter_;
   std::vector<std::optional<WarmStart>> warm_;
   std::vector<WheelInput> last_inputs_;

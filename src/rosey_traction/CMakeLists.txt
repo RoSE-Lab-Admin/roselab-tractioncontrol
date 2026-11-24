@@ -89,7 +89,7 @@ install(
 )
 install(
   PROGRAMS scripts/record_run.sh scripts/analyze_run.py
-    scripts/fetch_mobility_data.py scripts/check_mobility_data.py
+    scripts/fetch_mobility_data.py scripts/check_mobility_data.py scripts/urdf_mass_props.py
   DESTINATION lib/${PROJECT_NAME}
 )
 install(
@@ -119,6 +119,13 @@ if(BUILD_TESTING)
   target_link_libraries(software_slip_table_gen rosey_traction_core)
   target_compile_definitions(software_slip_table_gen PRIVATE
     INCLUDE_DIR="${PROJECT_SOURCE_DIR}/include" TABLES_DIR="${PROJECT_SOURCE_DIR}/tables")
+
+  # The rosey_urdf vehicle preset in traction.yaml must match the URDF (mass 0.01 kg, lengths 1 mm).
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME software_urdf_vehicle
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/urdf_mass_props.py
+      --urdf ${PROJECT_SOURCE_DIR}/../rosey_description/description/robot/roseybot_description.urdf.xacro
+      --check ${PROJECT_SOURCE_DIR}/config/traction.yaml)
 
   # Writes a bag from the slip-ramp scenario, replays it, compares with software_traction_replay.
   ament_add_gtest(software_replay_bag test/test_replay_bag.cpp TIMEOUT 120)

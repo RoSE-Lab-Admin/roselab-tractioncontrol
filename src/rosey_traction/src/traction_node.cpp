@@ -94,14 +94,17 @@ public:
       config.core.wheels.size(), config.rate_hz, config.imu_topic.c_str(), config.core.mass_kg,
       config.core.torque_source == TorqueSource::kEffort ? "effort interface" : "motor current");
     RCLCPP_INFO(
-      get_logger(), "soil set '%s' (%s pressure form), shear from %s", config.soil_set.c_str(),
+      get_logger(), "vehicle '%s': r %.4f m, wheelbase %.4f m, COM %.4f m ahead of the rear axle, "
+      "%.4f m high, load transfer %s", config.vehicle.c_str(), config.core.model.r,
+      config.core.wheelbase_m, config.core.com_x_from_rear_axle_m, config.core.com_height_m,
+      config.core.load_transfer ? "on" : "off");
+    const char * passive[] = {"off", "drawbar", "drawbar and torque"};
+    RCLCPP_INFO(
+      get_logger(), "soil set '%s' (%s pressure form), shear from %s, grouser passive force %s; "
+      "slip limits generated for this model", config.soil_set.c_str(),
       config.core.model.pressure_form == PressureForm::kReece ? "Wong-Reece" : "Bekker",
-      config.core.model.use_theta_prime ? "theta_f' (lug entry)" : "theta_f");
-    if (config.soil_set != "ding_wh2") {
-      RCLCPP_WARN(
-        get_logger(), "slip limits s_max and s_min still come from slip_table.h, generated for "
-        "ding_wh2; they do not match soil set '%s'", config.soil_set.c_str());
-    }
+      config.core.model.use_theta_prime ? "theta_f' (lug entry)" : "theta_f",
+      passive[static_cast<int>(config.core.model.grouser_passive)]);
     logMode();
   }
 

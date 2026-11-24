@@ -69,6 +69,7 @@ Params loadSoilSet(const ParamGetter & get, const std::string & name)
   } else {
     throw std::invalid_argument(pre + "pressure_form must be \"bekker\" or \"reece\"");
   }
+  p.rho = getDouble(get, pre + "rho_kg_m3", p.rho);
   p.n0 = getDouble(get, pre + "n0", p.n0);
   p.n1 = getDouble(get, pre + "n1", p.n1);
   p.c = getDouble(get, pre + "c", p.c);
@@ -80,7 +81,39 @@ Params loadSoilSet(const ParamGetter & get, const std::string & name)
   return p;
 }
 
+VehiclePreset loadVehicle(const ParamGetter & get, const std::string & name)
+{
+  VehiclePreset v = *vehiclePreset(name);
+  const std::string pre = "vehicles." + name + ".";
+  v.mass_kg = getDouble(get, pre + "mass_kg", v.mass_kg);
+  v.wheel_r = getDouble(get, pre + "wheel_r", v.wheel_r);
+  v.wheelbase_m = getDouble(get, pre + "wheelbase_m", v.wheelbase_m);
+  v.com_x_from_rear_axle_m = getDouble(get, pre + "com_x_from_rear_axle_m", v.com_x_from_rear_axle_m);
+  v.com_height_m = getDouble(get, pre + "com_height_m", v.com_height_m);
+  return v;
+}
+
+std::string quotedList(const std::vector<std::string> & names)
+{
+  std::string out;
+  for (const auto & n : names) {out += (out.empty() ? "\"" : ", \"") + n + "\"";}
+  return out;
+}
+
 }  // namespace
+
+std::optional<VehiclePreset> vehiclePreset(const std::string & name)
+{
+  if (name == "rosey_urdf") {
+    return VehiclePreset{14.676, 0.150, 0.3762, 0.2279, 0.2716};
+  }
+  if (name == "rosey_dataset_2025") {
+    return VehiclePreset{16.01, 0.1515, 0.3762, 0.1881, 0.221};
+  }
+  return std::nullopt;
+}
+
+std::vector<std::string> vehiclePresetNames() {return {"rosey_urdf", "rosey_dataset_2025"};}
 
 RunnerConfig loadRunnerConfig(const ParamGetter & get)
 {
@@ -93,10 +126,11 @@ RunnerConfig loadRunnerConfig(const ParamGetter & get)
     get, "joint_names", {"front_left_wheel_joint", "front_right_wheel_joint",
       "back_left_wheel_joint", "back_right_wheel_joint"});
   r.imu_topic = getString(get, "imu_topic", "/imu/data");
-  c.mass_kg = getDouble(get, "mass_kg", 16.01);
   c.gravity = getDouble(get, "gravity", 9.81);
   const auto kt = getDoubles(get, "kt_nm_per_a", {1.77, 1.77, 1.77, 1.77});
   const auto i0 = getDoubles(get, "i0_a", {0.15, 0.15, 0.15, 0.15});
+  const auto axles = getStrings(get, "joint_axles", {"front", "front", "rear", "rear"});
+  c.load_transfer = getBool(get, "load_transfer", false);
   c.omega_min = getDouble(get, "omega_min", 0.05);
   c.turn_bypass_threshold = getDouble(get, "turn_bypass_threshold", 0.05);
   c.moving_cmd_min = getDouble(get, "moving_cmd_min", 0.01);
@@ -122,27 +156,61 @@ RunnerConfig loadRunnerConfig(const ParamGetter & get)
     if (name == soil_set_name) {chosen = s;}
   }
   if (!chosen) {
-    std::string names;
-    for (const auto & n : soilSetNames()) {names += (names.empty() ? "\"" : ", \"") + n + "\"";}
-    throw std::invalid_argument("soil_set must be one of " + names);
+    throw std::invalid_argument("soil_set must be one of " + quotedList(soilSetNames()));
   }
   r.soil_set = soil_set_name;
   c.model = *chosen;
+
+  // Vehicle: mass, COM and wheel radius from a named preset, all presets declared.
+  const auto vehicle_name = getString(get, "vehicle", "rosey_urdf");
+  std::optional<VehiclePreset> vehicle;
+  for (const auto & name : vehiclePresetNames()) {
+    const VehiclePreset v = loadVehicle(get, name);
+    if (name == vehicle_name) {vehicle = v;}
+  }
+  if (!vehicle) {
+    throw std::invalid_argument("vehicle must be one of " + quotedList(vehiclePresetNames()));
+  }
+  r.vehicle = vehicle_name;
+  c.mass_kg = vehicle->mass_kg;
+  c.wheelbase_m = vehicle->wheelbase_m;
+  c.com_x_from_rear_axle_m = vehicle->com_x_from_rear_axle_m;
+  c.com_height_m = vehicle->com_height_m;
+
   Params & p = c.model;
-  p.r = getDouble(get, "wheel.r", p.r);
+  p.r = vehicle->wheel_r;
+  p.gravity = c.gravity;
+  p.n_grousers = static_cast<int>(getInt(get, "wheel.n_grousers", p.n_grousers));
   p.b = getDouble(get, "wheel.b", p.b);
   p.h = getDouble(get, "wheel.h", p.h);
   p.lambda_s = getDouble(get, "wheel.lambda_s", p.lambda_s);
   p.use_theta_prime = getBool(get, "use_theta_prime", p.use_theta_prime);
+  const auto passive = getString(get, "grouser_passive", "off");
+  if (passive == "off") {
+    p.grouser_passive = GrouserPassive::kOff;
+  } else if (passive == "drawbar") {
+    p.grouser_passive = GrouserPassive::kDrawbar;
+  } else if (passive == "drawbar_and_torque") {
+    p.grouser_passive = GrouserPassive::kDrawbarAndTorque;
+  } else {
+    throw std::invalid_argument(
+      "grouser_passive must be \"off\", \"drawbar\" or \"drawbar_and_torque\"");
+  }
   p.n_int = static_cast<int>(getInt(get, "n_int", static_cast<int64_t>(p.n_int)));
 
   c.limiter.enabled = enabled;
 
-  if (joint_names.size() != kt.size() || joint_names.size() != i0.size()) {
-    throw std::invalid_argument("joint_names, kt_nm_per_a and i0_a must have the same length");
+  if (joint_names.size() != kt.size() || joint_names.size() != i0.size() ||
+    joint_names.size() != axles.size())
+  {
+    throw std::invalid_argument(
+            "joint_names, kt_nm_per_a, i0_a and joint_axles must have the same length");
   }
   for (size_t i = 0; i < joint_names.size(); ++i) {
-    c.wheels.push_back(WheelConfig{joint_names[i], kt[i], i0[i]});
+    if (axles[i] != "front" && axles[i] != "rear") {
+      throw std::invalid_argument("joint_axles entries must be \"front\" or \"rear\"");
+    }
+    c.wheels.push_back(WheelConfig{joint_names[i], kt[i], i0[i], axles[i] == "front"});
   }
   if (torque_source == "current") {
     c.torque_source = TorqueSource::kCurrent;

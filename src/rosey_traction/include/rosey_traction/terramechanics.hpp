@@ -8,6 +8,14 @@
 //   Grousers:      lug-entry angle theta_f' (Ding Eq. 17) in the shear displacement (default),
 //                  or shear starting at theta_f as in Hopkins Eq. 3.13 (use_theta_prime false).
 //
+//   Grouser passive force (option, default off): Hopkins Eq. 3.4, Terzaghi local shear,
+//                  F_passive = N_active * b * h * (c_mod*Nc + rho*g*z_avg*Nq),
+//                  N_active = theta_f * n_grousers / (2 pi), z_avg = 0.6 z, c_mod = 2/3 c,
+//                  phi_mod = atan(2/3 tan phi), Nq and Nc from Hopkins Eq. 6.27 at phi_mod.
+//                  kDrawbar adds it to DP (Hopkins Eq. 3.2). kDrawbarAndTorque also adds
+//                  F_passive * (r + h/2) to T (Bailey's email: Eq. 3.2 alone under-predicts T).
+//                  F_T, and so the tractive-force knee, is the shear integral only.
+//
 // The Octave script's useSlipSinkage switch is not ported: N = n0 + n1*s always.
 // The defaults are the validated variant that make_golden.m uses.
 //
@@ -35,6 +43,8 @@ constexpr double kDegToRad = kPi / 180.0;
 // The two agree when (kc/b + kphi) * 1e3 = kappa / b^N at the same N.
 enum class PressureForm {kBekker, kReece};
 
+enum class GrouserPassive {kOff, kDrawbar, kDrawbarAndTorque};
+
 struct Params
 {
   // Wheel
@@ -42,6 +52,7 @@ struct Params
   double b = 0.05158;         // wheel width [m]
   double h = 0.013;           // grouser height [m]
   double lambda_s = 0.5;      // lug shearing coefficient [-]
+  int n_grousers = 18;        // grousers per wheel (Hopkins Section 5.3) [-]
 
   // Soil (Ding et al. 2011 Table 2, n0/n1/K fitted from Ding 2009 Wh2)
   double kc = 15.6;           // cohesive modulus of sinkage [kPa/m^(n-1)]
@@ -56,9 +67,12 @@ struct Params
   double c3 = 0.0;            // exit angle constant, theta_r = c3*theta_f [-]
   PressureForm pressure_form = PressureForm::kBekker;
   double kappa = 0.0;         // Wong-Reece pressure modulus [Pa], used only with kReece
+  double rho = 0.0;           // soil bulk density [kg/m^3], used only by the grouser force
 
   // Model options
   bool use_theta_prime = true;  // false: shear displacement starts at theta_f (Hopkins Eq. 3.13)
+  GrouserPassive grouser_passive = GrouserPassive::kOff;
+  double gravity = 9.81;        // [m/s^2], used only by the grouser force
 
   // Numerics
   int n_int = 60;                     // Simpson intervals, must be even
@@ -78,7 +92,12 @@ struct Forces
   double T = 0.0;    // driving torque [N m]
   double FT = 0.0;   // gross tractive force [N]
   double R = 0.0;    // compaction resistance [N]
+  double F_passive = 0.0;  // grouser passive force [N], 0 unless grouser_passive is on
 };
+
+// Grouser passive force F_passive [N] at entry angle thf (Hopkins Eq. 3.4), whatever the
+// grouser_passive setting.
+double grouserPassiveForce(double thf, const Params & p);
 
 // Sinkage exponent N = n0 + n1*s (Ding 2009 Eq. 16).
 double sinkageExponent(double s, const Params & p);
@@ -115,6 +134,7 @@ std::optional<double> torqueAt(double w, double s, const Params & p, double tol 
 //   "mlss_hopkins": CSM-LHT-T-30 nominal set from Hopkins' dissertation Table 6.4, Wong-Reece
 //                   form: kappa 26278 Pa, n0 0.874, n1 0.590, c 179.9 Pa, phi 35.6 deg,
 //                   K 0.0328 m, c1 = a1 = 0.336, c2 = a2 = 0.247, c3 = 0.
+//                   rho 1801 kg/m^3 (Jehn, 90% relative density; grouser force only).
 //                   b stays 0.05158 m (Hopkins uses 0.0516).
 // nullopt for an unknown name.
 std::optional<Params> soilSet(const std::string & name);

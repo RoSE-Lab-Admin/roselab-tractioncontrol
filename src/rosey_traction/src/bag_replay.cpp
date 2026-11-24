@@ -339,6 +339,9 @@ ReplayResult replayBag(
     s << "torque source: " <<
       (config.core.torque_source == TorqueSource::kEffort ? "effort" : "current") <<
       ", enabled: " << (enabled ? "true" : "false") << '\n';
+    s << "vehicle: " << config.vehicle << ", soil set: " << config.soil_set <<
+      ", load transfer: " << (config.core.load_transfer ? "true" : "false") << '\n';
+    s << "shearing radius r_s: " << fmt(config.core.model.rs()) << " m\n";
     s << "messages used:";
     for (const auto & kv : result.message_counts) {s << ' ' << kv.first << '=' << kv.second;}
     s << '\n';

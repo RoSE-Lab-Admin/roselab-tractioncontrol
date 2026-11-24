@@ -7,6 +7,8 @@
 #include "rosey_traction/slip_table_lookup.hpp"
 #include "rosey_traction/traction_core.hpp"
 
+#include "octave_reference.hpp"
+
 using rosey_traction::CoreConfig;
 using rosey_traction::CycleInput;
 using rosey_traction::CycleOutput;
@@ -23,8 +25,14 @@ CoreConfig makeConfig(bool enabled = false)
   for (const char * name : {"front_left_wheel_joint", "front_right_wheel_joint",
       "back_left_wheel_joint", "back_right_wheel_joint"})
   {
-    c.wheels.push_back({name, 1.77, 0.15});
+    c.wheels.push_back({name, 1.77, 0.15, std::string(name).rfind("front", 0) == 0});
   }
+  // The Octave reference rover, set explicitly: equal split, r = 0.1515 m.
+  c.model = test_ref::octaveParams();
+  c.mass_kg = test_ref::kMassKg;
+  c.gravity = test_ref::kGravity;
+  c.wheelbase_m = test_ref::kWheelbase;
+  c.com_x_from_rear_axle_m = test_ref::kComFromRear;
   c.limiter.enabled = enabled;
   return c;
 }
@@ -497,4 +505,115 @@ TEST(TractionCore, StalledWheelIsNotFrozen)
     for (auto & w : in.wheels) {w.current += 1e-3;}
     EXPECT_FALSE(hasWarning(core.step(in), "frozen")) << "message " << i;
   }
+}
+
+// Phase 5c Step 11: per-wheel load from the COM, load transfer, run-time slip limits.
+
+namespace
+{
+
+// rosey_urdf vehicle (traction.yaml vehicles.rosey_urdf).
+CoreConfig urdfConfig(bool load_transfer)
+{
+  CoreConfig c = makeConfig();
+  c.mass_kg = 14.676;
+  c.wheelbase_m = 0.3762;
+  c.com_x_from_rear_axle_m = 0.2279;
+  c.com_height_m = 0.2716;
+  c.model.r = 0.150;
+  c.load_transfer = load_transfer;
+  return c;
+}
+
+double deg(double d) {return d * rosey_traction::kDegToRad;}
+
+}  // namespace
+
+TEST(TractionCore, RuntimeLimitsEqualCompiledTableForOctaveParams)
+{
+  const TractionCore core(makeConfig());
+  const auto & a = core.limits();
+  const auto & b = rosey_traction::SlipLimits::compiled();
+  ASSERT_EQ(a.loadCount(), b.loadCount());
+  ASSERT_EQ(a.alphaCount(), b.alphaCount());
+  for (int i = 0; i < a.loadCount(); ++i) {
+    EXPECT_EQ(a.load(i), b.load(i));
+    EXPECT_EQ(a.sMaxAt(i), b.sMaxAt(i));
+    for (int j = 0; j < a.alphaCount(); ++j) {EXPECT_EQ(a.sMinAt(i, j), b.sMinAt(i, j));}
+  }
+}
+
+TEST(TractionCore, StaticSplitFromCom)
+{
+  const CoreConfig c = urdfConfig(false);
+  ASSERT_TRUE(c.validate().empty()) << c.validate();
+  const auto w = rosey_traction::wheelLoads(c, 1.0, 0.0);
+  const double mg = c.mass_kg * c.gravity;
+  ASSERT_EQ(w.size(), 4u);
+  EXPECT_NEAR((w[0] + w[1]) / mg, 0.606, 5e-4);
+  EXPECT_NEAR((w[2] + w[3]) / mg, 0.394, 5e-4);
+  EXPECT_NEAR(w[0], 43.6, 0.05);
+  EXPECT_NEAR(w[2], 28.4, 0.05);
+  EXPECT_DOUBLE_EQ(w[0], w[1]);
+  EXPECT_DOUBLE_EQ(w[2], w[3]);
+  // Without load_transfer the pitch is ignored; only the tilt cosine scales the loads.
+  const auto t = rosey_traction::wheelLoads(c, std::cos(deg(15)), -deg(15));
+  EXPECT_NEAR(t[0], w[0] * std::cos(deg(15)), 1e-9);
+  EXPECT_NEAR(t[2], w[2] * std::cos(deg(15)), 1e-9);
+}
+
+TEST(TractionCore, LoadTransferOnSlopes)
+{
+  const CoreConfig c = urdfConfig(true);
+  const double mg = c.mass_kg * c.gravity;
+  const auto flat = rosey_traction::wheelLoads(c, 1.0, 0.0);
+  for (double a : {-20.0, -10.0, 0.0, 10.0, 20.0, 30.0}) {
+    SCOPED_TRACE("alpha " + std::to_string(a));
+    // Nose-up alpha is pitch = -alpha (REP-103).
+    const auto w = rosey_traction::wheelLoads(c, std::cos(deg(a)), -deg(a));
+    EXPECT_NEAR(w[0] + w[1] + w[2] + w[3], mg * std::cos(deg(a)), 1e-9);
+    if (a > 0.0) {   // uphill: load moves to the rear
+      EXPECT_LT(w[0], flat[0] * std::cos(deg(a)));
+      EXPECT_GT(w[2], flat[2] * std::cos(deg(a)));
+    }
+    if (a < 0.0) {   // downhill: to the front
+      EXPECT_GT(w[0], flat[0] * std::cos(deg(a)));
+      EXPECT_LT(w[2], flat[2] * std::cos(deg(a)));
+    }
+  }
+  // Static tip-over: front axle load reaches 0 at atan(a_r / h) = 40.0 deg uphill.
+  const auto before = rosey_traction::wheelLoads(c, std::cos(deg(39.5)), -deg(39.5));
+  const auto after = rosey_traction::wheelLoads(c, std::cos(deg(40.5)), -deg(40.5));
+  EXPECT_GT(before[0], 0.0);
+  EXPECT_LT(before[0], 1.0);   // of 43.6 N on the flat
+  EXPECT_EQ(after[0], 0.0);
+  EXPECT_NEAR(after[2] + after[3], mg * std::cos(deg(40.5)), 1e-9);
+}
+
+TEST(TractionCore, StepUsesPerWheelLoadAndLimits)
+{
+  const CoreConfig c = urdfConfig(true);
+  TractionCore core(c);
+  CycleInput in = makeInput(3.0, currentForSlip(urdfConfig(false), 0.1));
+  in.cmd_linear_x = 0.3;
+  in.tilt_cos = std::cos(deg(10));
+  in.pitch = -deg(10);   // 10 deg uphill
+  const auto out = core.step(in);
+  const auto w = rosey_traction::wheelLoads(c, in.tilt_cos, in.pitch);
+  ASSERT_EQ(out.wheels.size(), 4u);
+  for (size_t i = 0; i < 4; ++i) {
+    EXPECT_DOUBLE_EQ(out.wheels[i].load, w[i]);
+    EXPECT_DOUBLE_EQ(out.wheels[i].s_max, core.limits().sMax(w[i]));
+  }
+  EXPECT_LT(out.wheels[0].load, out.wheels[2].load);
+}
+
+TEST(TractionCore, ValidateNeedsBothAxles)
+{
+  CoreConfig c = makeConfig();
+  for (auto & w : c.wheels) {w.front = true;}
+  EXPECT_FALSE(c.validate().empty());
+  c = makeConfig();
+  c.com_x_from_rear_axle_m = c.wheelbase_m;
+  EXPECT_FALSE(c.validate().empty());
 }

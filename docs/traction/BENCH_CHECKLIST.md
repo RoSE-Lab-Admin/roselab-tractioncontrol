@@ -51,7 +51,7 @@ colcon test --ctest-args -R software_ && colcon test-result --all
 |---|---|
 | `colcon build` succeeds (all packages) | |
 | Build time | |
-| `software_*` tests: 8 suites, all pass | |
+| `software_*` tests: 9 suites, all pass | |
 | Errors or warnings worth noting | |
 
 ## 2. Wheel mapping and current sign
@@ -120,9 +120,11 @@ EOF
 
 ## 4. UM7 tilt test
 
-Sets `pitch_axis` and `pitch_sign`. The load itself does not depend on them (it uses the full
-tilt), so this is about the reported pitch. Proposed convention: reported pitch is **positive
-nose up**, and is near 0 when only the side is raised.
+Sets `pitch_axis` and `pitch_sign`. The normal load uses the full tilt and does not depend on them,
+but the front/rear load transfer (`load_transfer`, off until this test is done) does: it takes
+nose-up pitch as `-pitch`. Convention (REP-103, as the code assumes): reported pitch is **negative
+nose up**, positive nose down, and near 0 when only the side is raised. Choose `pitch_axis` and
+`pitch_sign` so that holds.
 
 Rover on the floor (wheels down, not driving). Measure each angle with a phone inclinometer on the
 deck. Hold each pose about 10 s.

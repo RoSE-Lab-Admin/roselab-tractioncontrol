@@ -10,6 +10,8 @@
 
 #include "rosey_traction/slip_table_gen.hpp"
 
+#include "octave_reference.hpp"
+
 namespace
 {
 
@@ -27,7 +29,7 @@ std::string body(const std::string & s) {return s.substr(s.find('\n') + 1);}
 
 TEST(SlipTableGen, ReproducesSlipTableH)
 {
-  const auto t = rosey_traction::generateSlipTable(rosey_traction::Params());
+  const auto t = rosey_traction::generateSlipTable(test_ref::octaveParams());
   const auto text = rosey_traction::formatSlipTableHeader(t, rosey_traction::kOctaveHeaderLine);
   EXPECT_EQ(text, readFile(std::string(INCLUDE_DIR) + "/rosey_traction/slip_table.h"));
 }

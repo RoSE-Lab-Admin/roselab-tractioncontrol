@@ -52,10 +52,26 @@ struct RunnerConfig
   std::string imu_topic = "/imu/data";
   std::string pitch_axis = "pitch";
   double pitch_sign = 1.0;
-  // Name of the soil set in core.model. The slip limits (s_max, s_min) always come from the
-  // compiled slip_table.h, which is generated for ding_wh2.
-  std::string soil_set = "ding_wh2";
+  std::string soil_set = "ding_wh2";   // soil set in core.model
+  std::string vehicle = "rosey_urdf";  // vehicle preset in core (mass, COM) and core.model.r
 };
+
+// Vehicle presets (traction.yaml vehicles.<name>.*):
+//   rosey_urdf:         the rover under test, from roseybot_description.urdf.xacro
+//                       (scripts/urdf_mass_props.py; software_urdf_vehicle keeps them in step).
+//   rosey_dataset_2025: the rover of Hopkins' 2025 mobility dataset: 16.01 kg, r 0.1515 m, COM
+//                       centered lengthwise (paper: 354.7 mm from the front of a 703.7 mm body),
+//                       COM height 0.221 m and the URDF wheelbase as placeholders.
+struct VehiclePreset
+{
+  double mass_kg;
+  double wheel_r;
+  double wheelbase_m;
+  double com_x_from_rear_axle_m;
+  double com_height_m;
+};
+std::optional<VehiclePreset> vehiclePreset(const std::string & name);
+std::vector<std::string> vehiclePresetNames();
 
 // Returns the value of parameter `name`, or `default_value` if it is not set. The node passes
 // rclcpp::Node::declare_parameter.

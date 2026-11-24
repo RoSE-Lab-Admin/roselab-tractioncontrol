@@ -19,6 +19,10 @@ std::string Params::validate() const
   if (!(K > 0.0)) {err << "K must be > 0. ";}
   if (n_int < 2 || n_int % 2 != 0) {err << "n_int must be even and >= 2. ";}
   if (!(thf_max > 1e-4 && thf_max < kPi / 2.0)) {err << "thf_max must be in (1e-4, pi/2). ";}
+  if (grouser_passive != GrouserPassive::kOff) {
+    if (!(rho > 0.0)) {err << "rho must be > 0 for the grouser passive force. ";}
+    if (n_grousers < 1) {err << "n_grousers must be >= 1 for the grouser passive force. ";}
+  }
   if (pressure_form == PressureForm::kReece && !(kappa > 0.0)) {
     err << "kappa must be > 0 for the Wong-Reece pressure form. ";
   }
@@ -90,7 +94,29 @@ Forces wheelForces(double thf, double s, const Params & p)
   f.R = p.b * k * sum_r;
   f.DP = f.FT - f.R;
   f.T = rs * rs * p.b * k * sum_tau;
+  if (p.grouser_passive != GrouserPassive::kOff) {
+    f.F_passive = grouserPassiveForce(thf, p);
+    f.DP += f.F_passive;
+    if (p.grouser_passive == GrouserPassive::kDrawbarAndTorque) {
+      f.T += f.F_passive * (p.r + 0.5 * p.h);
+    }
+  }
   return f;
+}
+
+// Hopkins Eq. 3.4 with the local shear modifications and the bearing factors of Eq. 6.27.
+double grouserPassiveForce(double thf, const Params & p)
+{
+  const double z = p.r * (1.0 - std::cos(thf));
+  const double n_active = thf * p.n_grousers / (2.0 * kPi);
+  const double c_mod = 2.0 / 3.0 * p.c;
+  const double phi_mod = std::atan(2.0 / 3.0 * std::tan(p.phi));
+  const double tan_phi = std::tan(phi_mod);
+  const double cq = std::cos(kPi / 4.0 + phi_mod / 2.0);
+  const double nq = std::exp((1.5 * kPi - phi_mod) * tan_phi) / (2.0 * cq * cq);
+  const double nc = (nq - 1.0) / tan_phi;
+  const double z_avg = 0.6 * z;
+  return n_active * p.b * p.h * (c_mod * nc + p.rho * p.gravity * z_avg * nq);
 }
 
 // simpson
@@ -154,6 +180,7 @@ std::optional<Params> soilSet(const std::string & name)
     p.c1 = 0.336;
     p.c2 = 0.247;
     p.c3 = 0.0;
+    p.rho = 1801.0;
     return p;
   }
   return std::nullopt;

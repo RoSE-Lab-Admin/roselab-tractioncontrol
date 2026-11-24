@@ -9,9 +9,11 @@ to try changes offline before touching the rover. Parameters live in
 For each wheel:
 
 1. Torque from current: `T = Kt * (|I| - I0) * sign(omega)`.
-2. Load: `W = m * g * tilt_cos / 4`, with `tilt_cos = cos(roll) * cos(pitch)` from the IMU (1 if the IMU is stale).
+2. Load per wheel from the COM (see "Wheel loads"), scaled by `tilt_cos = cos(roll) * cos(pitch)`
+   from the IMU (1 if the IMU is stale).
 3. Slip estimate `s` from `(W, T)` with the terramechanics model (Newton, bisection fallback).
-4. Limits for this load: `s_max` from the slip table, `t_max = T(W, s_max)`.
+4. Limits for this load: `s_max` from the slip table, `t_max = T(W, s_max)`. The table is generated
+   at startup from the configured model, soil set and mass.
 5. Wheel error, in slip units: `e_i = max(s - s_max, (T - t_max) / t_max * s_max)`.
 
 Then `e = max over wheels`, and the PI limiter gives the scale `k` applied to `linear.x`:
@@ -33,14 +35,21 @@ at s = 0.9. Without the torque term, the error would go silent exactly when slip
 
 When the estimate is valid, the torque term rarely matters. The model torque rises with slip
 (checked by the `TorqueAndSlipTermsAgreeInSign` test), so `T > t_max` and `s > s_max` always happen
-together. It is also small. The torque curve flattens past `s_max`, so at W = 39.26 N:
+together. It is also small. The torque curve flattens past `s_max`. For `rosey_urdf` with
+`ding_wh2` (front wheel 43.61 N, rear wheel 28.38 N on flat ground):
 
-| s     | T [N m] | dT/ds | torque term | slip term |
-|-------|---------|-------|-------------|-----------|
-| 0.363 | 3.413   | 2.0   | 0           | 0         |
-| 0.45  | 3.546   | 1.13  | 0.014       | 0.087     |
-| 0.60  | 3.654   | 0.43  | 0.026       | 0.237     |
-| 0.90  | 3.723   | 0.14  | 0.033       | 0.537     |
+| wheel | s     | T [N m] | dT/ds | torque term | slip term |
+|-------|-------|---------|-------|-------------|-----------|
+| front | 0.360 | 3.741   | 2.16  | 0           | 0         |
+| front | 0.45  | 3.888   | 1.19  | 0.014       | 0.090     |
+| front | 0.60  | 4.000   | 0.44  | 0.025       | 0.240     |
+| front | 0.90  | 4.071   | 0.15  | 0.032       | 0.540     |
+| rear  | 0.406 | 2.517   | 1.22  | 0           | 0         |
+| rear  | 0.45  | 2.564   | 0.94  | 0.008       | 0.044     |
+| rear  | 0.60  | 2.657   | 0.38  | 0.023       | 0.194     |
+| rear  | 0.90  | 2.720   | 0.13  | 0.033       | 0.494     |
+
+(The old equal-split values, 39.26 N per wheel: s_max 0.363, t_max 3.413 N m, T(0.9) 3.723 N m.)
 
 So as a backup it is weak: with an invalid estimate the error is at most about 0.03, which gives
 `k` around 0.93 from the P term, plus a slowly growing integral. If bench runs show the estimator
@@ -58,19 +67,22 @@ dropping out at high slip, options are to scale the torque term by the local slo
 | `k_min` | 0.2 | Lowest scale. The rover never drops below `k_min * linear.x`. | Keeps some forward motion; stopping completely on soft soil can dig in. |
 | `turn_bypass_threshold` | 0.05 rad/s | Above this `|angular.z|`, commands pass through unchanged and the integral resets. | Skid steering slips by design, and the model is for straight driving. |
 | `omega_min` | 0.05 rad/s | No estimate below this wheel speed. | Slip is not defined for a stopped wheel. |
-| `kt_nm_per_a`, `i0_a` | 1.77, 0.15 | Current to wheel torque, per joint. | PLACEHOLDERS (bench mean). Errors here shift every estimate. At `s_max` (T = 3.41 N m), Kt 10% too low reads as s = 0.25; Kt 10% too high gives T = 3.75 N m, above T(0.9) = 3.72, so the estimate fails and only the torque term remains. Replace with the wheel characterization. |
+| `kt_nm_per_a`, `i0_a` | 1.77, 0.15 | Current to wheel torque, per joint. | PLACEHOLDERS (bench mean). Errors here shift every estimate. At `s_max` on flat ground (`rosey_urdf`, `ding_wh2`): front wheel t_max = 3.74 N m (2.26 A), rear 2.52 N m (1.57 A). Kt 10% too low reads as s = 0.24 (front) or 0.27 (rear) instead of s_max; Kt 10% too high gives 4.12 N m front, 2.77 N m rear, above T(0.9) = 4.07 and 2.72 N m, so the estimate fails and only the torque term remains. Replace with the wheel characterization. |
 | `torque_source` | "current" | Where wheel torque comes from: `"current"` uses `Kt * (|I| - I0)`; `"effort"` uses the hardware effort interface minus `effort_offset_nm`. | Effort is `current * 1.784` with no I0 offset and no sign, so it reads about 0.45 N m at no-load current. Without an offset that shows up as extra slip: small at low slip, where the torque curve is steep, large near `s_max`, where it is flat. Both values are published in `/traction/state` (`torque` and `effort_reported`) for comparison. |
 | `effort_offset_nm` | 0.0 | Subtracted from `|effort|` when `torque_source` is `"effort"`. | Set it from the bench (effort on a lifted wheel at no load) before switching to effort. |
-| `mass_kg` | 16.01 | Wheel load `W`. | Update if payload changes. |
+| `vehicle` | "rosey_urdf" | Vehicle preset under `vehicles.<name>`: `mass_kg`, `wheel_r`, `wheelbase_m`, `com_x_from_rear_axle_m`, `com_height_m`. `rosey_urdf` is the rover under test, from the URDF (14.676 kg, r 0.150 m, COM 0.2279 m ahead of the rear axle, 0.2716 m high). `rosey_dataset_2025` is Hopkins' dataset rover (16.01 kg, r 0.1515 m, COM centered; wheelbase and COM height are placeholders), for replaying that dataset. | `software_urdf_vehicle` fails if `rosey_urdf` and the URDF disagree (0.01 kg, 1 mm); rerun `scripts/urdf_mass_props.py` after a URDF change. `rosey_dataset_2025` with `ding_wh2` reproduces the Octave `slip_table.h` exactly. |
+| `joint_axles` | front, front, rear, rear | Which axle each joint in `joint_names` is on. | |
+| `load_transfer` | false | Front/rear load transfer from pitch (see "Wheel loads"). | Off until the tilt test settles `pitch_axis` and `pitch_sign`: the sign of the transfer follows the pitch sign. The static split from the COM is always on. |
+| `grouser_passive` | "off" | Grouser passive force, Hopkins Eq. 3.4: `"drawbar"` adds it to DP; `"drawbar_and_torque"` also adds `F_passive * (r + h/2)` to the torque. | Needs the soil set's `rho_kg_m3`, so only `mlss_hopkins` for now. DP changes S_MIN only; the torque part changes `t_max` and the slip estimate. `F_T` (and so S_MAX) is unchanged. |
 | `stale_timeout` | 0.5 s | `/dynamic_joint_states` older than this: `k = 1`, warning. | |
 | `frozen_cycles` | 10 | This many frozen-looking messages in a row: `k = 1`, warning. A message looks frozen if a wheel reports a speed above `omega_min` but its joint position did not change, or if the rover is moving and every wheel's velocity, current and position are unchanged. | Moving = a wheel above `omega_min` or `|linear.x| > moving_cmd_min`. Position keeps a steady-speed wheel from looking frozen even when the quantized speed and current repeat. |
 | `moving_cmd_min` | 0.01 m/s | See `frozen_cycles`. | |
 | `cmd_timeout` | 0.5 s | Output goes to zero no later than this after the last `/cmd_vel`. | |
 | `imu_timeout` | 0.5 s | IMU older than this: flat ground assumed. | |
 | `pitch_axis`, `pitch_sign` | pitch, 1 | Reported pitch only. The load uses the full tilt and does not depend on these. | Settle in the bench tilt test. |
-| `wheel.*`, `n_int` | Octave values | Wheel geometry and Simpson intervals of the terramechanics model. | |
-| `soil_set` | "ding_wh2" | Which of `soil_sets.*` the slip estimator uses. `ding_wh2`: Ding 2011 soil, Bekker form (the validated default). `mlss_hopkins`: the CSM-LHT-T-30 nominal set from Hopkins' dissertation Table 6.4, Wong-Reece form. | Changes the estimate only. `s_max` and `s_min` still come from the compiled `slip_table.h` (generated for `ding_wh2`); the node warns at startup when they do not match. See "Soil sets and slip tables". |
-| `soil_sets.<name>.*` | built-in values | One soil set: `pressure_form` (`"bekker"` with `kc`, `kphi` in kPa units, or `"reece"` with `kappa_pa`), `n0`, `n1`, `c`, `phi_deg`, `K`, `c1`, `c2`, `c3`. | Refit at most `kappa_pa` and `K` of `mlss_hopkins` from measured torque vs slip (Phase 5 Step 6, as changed by PHASE5B). |
+| `wheel.*`, `n_int` | Octave values | Wheel width, grouser height, `lambda_s`, grouser count (18) and Simpson intervals. The radius comes from the vehicle preset; `r_s` and `R_j` follow it. | |
+| `soil_set` | "ding_wh2" | Which of `soil_sets.*` the model uses. `ding_wh2`: Ding 2011 soil, Bekker form (the validated default). `mlss_hopkins`: the CSM-LHT-T-30 nominal set from Hopkins' dissertation Table 6.4, Wong-Reece form. | The slip estimate and the slip limits both follow it (the table is generated at startup). See "Soil sets and slip tables". |
+| `soil_sets.<name>.*` | built-in values | One soil set: `pressure_form` (`"bekker"` with `kc`, `kphi` in kPa units, or `"reece"` with `kappa_pa`), `n0`, `n1`, `c`, `phi_deg`, `K`, `c1`, `c2`, `c3`, and `rho_kg_m3` (grouser passive force only). | Refit at most `kappa_pa` and `K` of `mlss_hopkins` from measured torque vs slip (Phase 5 Step 6, as changed by PHASE5B). |
 | `use_theta_prime` | true | true: shear displacement starts where the lug tips enter the soil (theta_f', Ding 2009 Eq. 17). false: it starts at theta_f, as in Hopkins Eq. 3.13. | For comparison only. Without theta_f' the model under-predicted DP against Ding's Wh2 data (RMSE about 11 N instead of 3 N). |
 
 Note: the model uses wheel radius 0.1515 m; `diff_drive` uses 0.150 m. They are kept separate on purpose.
@@ -145,7 +157,7 @@ ros2 run rosey_traction analyze_run.py <run>/bag_replay
 
 `replay_bag` writes `traction.csv` (one row per tick per wheel), `summary.txt` and, with a mocap
 topic, `mocap.csv`. `analyze_run.py` computes kinematic slip from mocap
-(`s = 1 - v / (r_s * omega)`, r_s = 0.158 m), compares it with `slip_est` (bias and RMSE, overall
+(`s = 1 - v / (r_s * omega)`, r_s from the replay's `summary.txt`: 0.1565 m for `rosey_urdf`), compares it with `slip_est` (bias and RMSE, overall
 and for slip <= 0.35), counts false alarms and misses of the limiter, and plots slip, k and
 effort vs torque into `<folder>/analysis/`. It needs numpy and matplotlib only.
 
@@ -153,8 +165,9 @@ The replay is open loop: in a monitor-mode bag the wheels never slowed, so `--se
 shows what k would have been, not how the rover would have moved.
 
 To try the tools without the rover, `build/rosey_traction/replay_sim --monitor --bag=/tmp/ramp
---mocap=/mocap/rosey/pose` writes the slip-ramp scenario as a bag with ideal mocap. On it,
-`analyze_run.py` gives a slip_est RMSE of about 0.01 for slip <= 0.35, which is the estimator
+--mocap=/mocap/rosey/pose` writes the slip-ramp scenario as a bag with ideal mocap. The scenario is
+built with the Octave reference rover, so replay it with `--set vehicle=rosey_dataset_2025` (same
+mass, radius and equal split). On it, `analyze_run.py` gives a slip_est RMSE of about 0.01 for slip <= 0.35, which is the estimator
 noise from 1% current noise.
 
 ## Soil sets and slip tables
@@ -166,41 +179,70 @@ The front-arc normal stress is `sigma = k_eq * (cos th - cos thf)^N` with `N = n
 
 They agree when `(kc/b + kphi) * 1e3 = kappa / b^N` (test `BekkerAndReeceAgreeAtFixedN`).
 
-`gen_slip_table` writes `slip_table.h` for any soil set, the same way section 4 of the Octave script
-does (tractive-force knee for `S_MAX`, first DP crossing of `m*g*sin(alpha)/4` for `S_MIN`). With
-`ding_wh2` it reproduces the current `slip_table.h` byte for byte (`software_slip_table_gen`):
+The slip limits are generated when the node starts, from the configured model (soil set,
+`use_theta_prime`, `grouser_passive`, wheel radius) and mass, the same way section 4 of the Octave
+script does (tractive-force knee for `S_MAX`, first DP crossing of `m*g*sin(alpha)/4` for `S_MIN`).
+Values are rounded as the header would write them. The compiled `slip_table.h` is kept as the Octave
+reference: `gen_slip_table` with the Octave rover reproduces it byte for byte, and the core's run-time
+table equals it for the Octave parameters (`software_slip_table_gen`, `software_traction_core`).
 
 ```
-ros2 run rosey_traction gen_slip_table --octave-header | diff - include/rosey_traction/slip_table.h
-ros2 run rosey_traction gen_slip_table --set soil_set=mlss_hopkins --out tables/slip_table_mlss_hopkins.h
-ros2 run rosey_traction gen_slip_table --set soil_set=mlss_hopkins --curves 39.26   # forces vs slip
+ros2 run rosey_traction gen_slip_table --set vehicle=rosey_dataset_2025 --octave-header \
+    | diff - include/rosey_traction/slip_table.h                      # identical
+ros2 run rosey_traction gen_slip_table --set soil_set=mlss_hopkins --summary     # S_MAX, steepest incline
+ros2 run rosey_traction gen_slip_table --set soil_set=mlss_hopkins --curves 43.6  # forces vs slip
+ros2 run rosey_traction gen_slip_table --set load_transfer=true --wheels 0,10,20  # per-wheel limits
 ```
 
-Candidate tables are in `src/rosey_traction/tables/`; they are not compiled in. To try one, copy it
-over `include/rosey_traction/slip_table.h` and rebuild (`software_slip_table` then needs its
-expected values updated).
+`src/rosey_traction/tables/` holds the MLSS tables for the Octave rover (r 0.1515 m, 16.01 kg); they
+are fixtures for the Octave cross-check, not used by the node.
 
-Comparison (2026-11-24). `S_MAX` per load, and the highest incline each table says is feasible
-(`S_MIN` reached at or below `S_MAX`), on the 0, 5, 10, 15, 20 deg grid. Equal split loads per wheel:
-39.3 N flat, 38.7 N at 10 deg, 37.9 N at 15 deg, 36.9 N at 20 deg.
+### Comparison (2026-11-24, `rosey_urdf`: 14.676 kg, r 0.150 m)
 
-| W [N] | ding_wh2 S_MAX | max incline | mlss_hopkins S_MAX | max incline | mlss_hopkins, no theta_f' S_MAX | max incline |
-|---|---|---|---|---|---|---|
-| 20 | 0.44 | 10 | 0.72 | 5 | 0.78 | 5 |
-| 25 | 0.42 | 10 | 0.70 | 5 | 0.78 | 5 |
-| 30 | 0.40 | 15 | 0.68 | 5 | 0.76 | 5 |
-| 35 | 0.38 | 15 | 0.68 | 5 | 0.74 | 5 |
-| 40 | 0.36 | 15 | 0.66 | 10 | 0.72 | 5 |
-| 45 | 0.36 | 20 | 0.64 | 10 | 0.72 | 5 |
-| 50 | 0.36 | 20 | 0.62 | 10 | 0.70 | 5 |
-| 55 | 0.34 | 20 | 0.62 | 10 | 0.68 | 5 |
-| 60 | 0.34 | 20 | 0.60 | 10 | 0.66 | 5 |
+`S_MAX` per load and the steepest incline each table says is feasible (`S_MIN` reached at or below
+`S_MAX`), on the 0, 5, 10, 15, 20 deg grid.
 
-`mlss_hopkins` in this model says RoSEy cannot hold speed at 10 deg with the equal split load, but
-the dissertation's slope tests ran up to 20 deg (RoSEy flipped or dug in only above 20 deg). A likely
-reason: Hopkins' model adds the grouser passive force to drawbar pull and ours does not, and his
-n0, n1, K, a1, a2 were fit with that term in. So the MLSS set is not yet usable with this model as
-it is; the dataset (Phase 5 Steps 2 to 4) decides which set, or which refit, matches RoSEy.
+| W [N] | ding_wh2 S_MAX | steepest | mlss_hopkins S_MAX | steepest, grouser force off | steepest, grouser force on |
+|---|---|---|---|---|---|
+| 20 | 0.44 | 10 | 0.72 | 5 | 20 |
+| 25 | 0.42 | 10 | 0.70 | 5 | 20 |
+| 30 | 0.40 | 15 | 0.68 | 5 | 20 |
+| 35 | 0.38 | 15 | 0.68 | 10 | 20 |
+| 40 | 0.36 | 20 | 0.66 | 10 | 20 |
+| 45 to 60 | 0.36 to 0.34 | 20 | 0.64 to 0.60 | 10 | 20 |
+
+Without the grouser passive force, `mlss_hopkins` says RoSEy cannot hold speed above 10 deg, against
+the dissertation's slope tests up to 20 deg. Hopkins fit n0, n1, K, a1, a2 with that force in his
+model; with it on (`grouser_passive: "drawbar"`) the MLSS table allows 20 deg at every load, and the
+flat `S_MIN` drops from about 0.12 to 0. The force is large: about 9 N per wheel at the MLSS entry
+angles (about 37 deg), more than the MLSS drawbar pull without it.
+
+## Wheel loads
+
+`L` = wheelbase, `a_r` = COM ahead of the rear axle, `a_f = L - a_r`, `h` = COM height,
+`alpha` = nose-up pitch = `-pitch` (REP-103, positive pitch nose down):
+
+```
+front axle = m*g*(a_r*tilt_cos - h*sin(alpha)) / L
+rear axle  = m*g*(a_f*tilt_cos + h*sin(alpha)) / L      (sin terms only with load_transfer)
+```
+
+Each axle load is clamped to `[0, m*g*tilt_cos]` and split equally left and right (no lateral
+transfer). For `rosey_urdf` the flat split is 0.606 front / 0.394 rear: 43.6 N per front wheel,
+28.4 N per rear wheel (equal split would be 36.0 N). The front axle unloads completely at
+`atan(a_r/h)` = 40.0 deg uphill (static tip-over). For dataset replays the pitch should come from
+the mocap orientation (the dataset replay tool is not written yet, Phase 5 Step 3).
+
+Per-wheel load and limits with `load_transfer: true` (`gen_slip_table --wheels 0,10,20`):
+
+| vehicle | uphill | front wheel [N] | rear wheel [N] | s_max front / rear, ding_wh2 | s_max front / rear, mlss_hopkins + grouser force |
+|---|---|---|---|---|---|
+| rosey_urdf | 0 | 43.61 | 28.38 | 0.360 / 0.406 | 0.646 / 0.686 |
+| rosey_urdf | 10 | 33.92 | 36.97 | 0.384 / 0.372 | 0.680 / 0.672 |
+| rosey_urdf | 20 | 23.20 | 44.44 | 0.427 / 0.360 | 0.707 / 0.642 |
+| rosey_dataset_2025 | 0 | 39.26 | 39.26 | 0.363 / 0.363 | 0.663 / 0.663 |
+| rosey_dataset_2025 | 10 | 30.66 | 46.68 | 0.397 / 0.360 | 0.680 / 0.633 |
+| rosey_dataset_2025 | 20 | 21.12 | 52.67 | 0.436 / 0.349 | 0.716 / 0.620 |
 
 ## Not settled yet (needs the rover)
 

@@ -24,6 +24,8 @@
 
 #include "rosey_traction/traction_core.hpp"
 
+#include "octave_reference.hpp"
+
 namespace replay
 {
 
@@ -95,8 +97,14 @@ inline rosey_traction::CoreConfig defaultConfig(bool enabled)
   for (const char * name : {"front_left_wheel_joint", "front_right_wheel_joint",
       "back_left_wheel_joint", "back_right_wheel_joint"})
   {
-    c.wheels.push_back({name, 1.77, 0.15});
+    c.wheels.push_back({name, 1.77, 0.15, std::string(name).rfind("front", 0) == 0});
   }
+  // The Octave reference rover, set explicitly: equal split, r = 0.1515 m.
+  c.model = test_ref::octaveParams();
+  c.mass_kg = test_ref::kMassKg;
+  c.gravity = test_ref::kGravity;
+  c.wheelbase_m = test_ref::kWheelbase;
+  c.com_x_from_rear_axle_m = test_ref::kComFromRear;
   c.limiter.enabled = enabled;
   return c;
 }

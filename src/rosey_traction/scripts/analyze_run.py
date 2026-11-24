@@ -10,7 +10,8 @@ Steps:
   1. Ground speed from mocap: smooth the position with a centered moving average, differentiate,
      and project the velocity onto the rover's forward axis (body x from the mocap orientation,
      rotated by --heading-offset-deg if the mocap rigid body is not aligned with the rover).
-  2. Kinematic slip per wheel: s = 1 - v / (r_s * omega), r_s = 0.158 m, only where
+  2. Kinematic slip per wheel: s = 1 - v / (r_s * omega), r_s from the replay's summary.txt (the
+     model's r + lambda_s*h: 0.1565 m for rosey_urdf, 0.158 m for the 2025 dataset rover), only where
      omega > omega_min (forward driving).
   3. slip_est vs kinematic slip, per wheel: bias and RMSE, overall and where kinematic slip
      <= --s-ok (0.35). Per tick: false alarms (the limiter would act, e > 0, while every wheel's
@@ -25,6 +26,7 @@ import argparse
 import csv
 import math
 import os
+import re
 import sys
 
 import matplotlib
@@ -107,12 +109,27 @@ def fmt_stats(s):
     return f"n={s['n']:5d}  bias={s['bias']:+.4f}  rmse={s['rmse']:.4f}"
 
 
+def r_s_from_summary(folder):
+    """Shearing radius written by replay_bag into summary.txt."""
+    path = os.path.join(folder, 'summary.txt')
+    try:
+        with open(path) as f:
+            for line in f:
+                m = re.match(r'shearing radius r_s: ([0-9.eE+-]+) m', line)
+                if m:
+                    return float(m.group(1))
+    except OSError:
+        pass
+    sys.exit(f'no "shearing radius r_s" in {path}; pass --r-s (0.1565 m for rosey_urdf)')
+
+
 def main():
     """Command-line entry point."""
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('folder', help='replay_bag output folder (traction.csv, mocap.csv)')
     ap.add_argument('--out', help='output folder (default: <folder>/analysis)')
-    ap.add_argument('--r-s', type=float, default=0.158, help='shearing radius r_s [m]')
+    ap.add_argument('--r-s', type=float, default=None,
+                    help='shearing radius r_s [m] (default: from summary.txt)')
     ap.add_argument('--omega-min', type=float, default=0.05, help='[rad/s]')
     ap.add_argument('--lowpass-s', type=float, default=0.2,
                     help='moving-average window on mocap position [s]')
@@ -123,6 +140,8 @@ def main():
     ap.add_argument('--s-ok', type=float, default=0.35,
                     help='upper slip for the "control range" statistics')
     args = ap.parse_args()
+    if args.r_s is None:
+        args.r_s = r_s_from_summary(args.folder)
 
     tr_path = os.path.join(args.folder, 'traction.csv')
     if not os.path.exists(tr_path):
