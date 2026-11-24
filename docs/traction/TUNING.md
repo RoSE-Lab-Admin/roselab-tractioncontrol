@@ -68,7 +68,10 @@ dropping out at high slip, options are to scale the torque term by the local slo
 | `cmd_timeout` | 0.5 s | Output goes to zero no later than this after the last `/cmd_vel`. | |
 | `imu_timeout` | 0.5 s | IMU older than this: flat ground assumed. | |
 | `pitch_axis`, `pitch_sign` | pitch, 1 | Reported pitch only. The load uses the full tilt and does not depend on these. | Settle in the bench tilt test. |
-| `wheel.*`, `soil.*`, `n_int` | Octave values | The terramechanics model. | Refit `n0`, `n1`, `K` only from measured torque vs slip (Phase 5). |
+| `wheel.*`, `n_int` | Octave values | Wheel geometry and Simpson intervals of the terramechanics model. | |
+| `soil_set` | "ding_wh2" | Which of `soil_sets.*` the slip estimator uses. `ding_wh2`: Ding 2011 soil, Bekker form (the validated default). `mlss_hopkins`: the CSM-LHT-T-30 nominal set from Hopkins' dissertation Table 6.4, Wong-Reece form. | Changes the estimate only. `s_max` and `s_min` still come from the compiled `slip_table.h` (generated for `ding_wh2`); the node warns at startup when they do not match. See "Soil sets and slip tables". |
+| `soil_sets.<name>.*` | built-in values | One soil set: `pressure_form` (`"bekker"` with `kc`, `kphi` in kPa units, or `"reece"` with `kappa_pa`), `n0`, `n1`, `c`, `phi_deg`, `K`, `c1`, `c2`, `c3`. | Refit at most `kappa_pa` and `K` of `mlss_hopkins` from measured torque vs slip (Phase 5 Step 6, as changed by PHASE5B). |
+| `use_theta_prime` | true | true: shear displacement starts where the lug tips enter the soil (theta_f', Ding 2009 Eq. 17). false: it starts at theta_f, as in Hopkins Eq. 3.13. | For comparison only. Without theta_f' the model under-predicted DP against Ding's Wh2 data (RMSE about 11 N instead of 3 N). |
 
 Note: the model uses wheel radius 0.1515 m; `diff_drive` uses 0.150 m. They are kept separate on purpose.
 
@@ -153,6 +156,51 @@ To try the tools without the rover, `build/rosey_traction/replay_sim --monitor -
 --mocap=/mocap/rosey/pose` writes the slip-ramp scenario as a bag with ideal mocap. On it,
 `analyze_run.py` gives a slip_est RMSE of about 0.01 for slip <= 0.35, which is the estimator
 noise from 1% current noise.
+
+## Soil sets and slip tables
+
+The front-arc normal stress is `sigma = k_eq * (cos th - cos thf)^N` with `N = n0 + n1*s`:
+
+- Bekker (`ding_wh2`): `k_eq = (kc/b + kphi) * 1e3 * r^N`
+- Wong-Reece (`mlss_hopkins`): `k_eq = kappa * (r/b)^N`
+
+They agree when `(kc/b + kphi) * 1e3 = kappa / b^N` (test `BekkerAndReeceAgreeAtFixedN`).
+
+`gen_slip_table` writes `slip_table.h` for any soil set, the same way section 4 of the Octave script
+does (tractive-force knee for `S_MAX`, first DP crossing of `m*g*sin(alpha)/4` for `S_MIN`). With
+`ding_wh2` it reproduces the current `slip_table.h` byte for byte (`software_slip_table_gen`):
+
+```
+ros2 run rosey_traction gen_slip_table --octave-header | diff - include/rosey_traction/slip_table.h
+ros2 run rosey_traction gen_slip_table --set soil_set=mlss_hopkins --out tables/slip_table_mlss_hopkins.h
+ros2 run rosey_traction gen_slip_table --set soil_set=mlss_hopkins --curves 39.26   # forces vs slip
+```
+
+Candidate tables are in `src/rosey_traction/tables/`; they are not compiled in. To try one, copy it
+over `include/rosey_traction/slip_table.h` and rebuild (`software_slip_table` then needs its
+expected values updated).
+
+Comparison (2026-11-24). `S_MAX` per load, and the highest incline each table says is feasible
+(`S_MIN` reached at or below `S_MAX`), on the 0, 5, 10, 15, 20 deg grid. Equal split loads per wheel:
+39.3 N flat, 38.7 N at 10 deg, 37.9 N at 15 deg, 36.9 N at 20 deg.
+
+| W [N] | ding_wh2 S_MAX | max incline | mlss_hopkins S_MAX | max incline | mlss_hopkins, no theta_f' S_MAX | max incline |
+|---|---|---|---|---|---|---|
+| 20 | 0.44 | 10 | 0.72 | 5 | 0.78 | 5 |
+| 25 | 0.42 | 10 | 0.70 | 5 | 0.78 | 5 |
+| 30 | 0.40 | 15 | 0.68 | 5 | 0.76 | 5 |
+| 35 | 0.38 | 15 | 0.68 | 5 | 0.74 | 5 |
+| 40 | 0.36 | 15 | 0.66 | 10 | 0.72 | 5 |
+| 45 | 0.36 | 20 | 0.64 | 10 | 0.72 | 5 |
+| 50 | 0.36 | 20 | 0.62 | 10 | 0.70 | 5 |
+| 55 | 0.34 | 20 | 0.62 | 10 | 0.68 | 5 |
+| 60 | 0.34 | 20 | 0.60 | 10 | 0.66 | 5 |
+
+`mlss_hopkins` in this model says RoSEy cannot hold speed at 10 deg with the equal split load, but
+the dissertation's slope tests ran up to 20 deg (RoSEy flipped or dug in only above 20 deg). A likely
+reason: Hopkins' model adds the grouser passive force to drawbar pull and ours does not, and his
+n0, n1, K, a1, a2 were fit with that term in. So the MLSS set is not yet usable with this model as
+it is; the dataset (Phase 5 Steps 2 to 4) decides which set, or which refit, matches RoSEy.
 
 ## Not settled yet (needs the rover)
 

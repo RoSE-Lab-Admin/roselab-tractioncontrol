@@ -51,7 +51,7 @@ colcon test --ctest-args -R software_ && colcon test-result --all
 |---|---|
 | `colcon build` succeeds (all packages) | |
 | Build time | |
-| `software_*` tests: 7 suites, all pass | |
+| `software_*` tests: 8 suites, all pass | |
 | Errors or warnings worth noting | |
 
 ## 2. Wheel mapping and current sign

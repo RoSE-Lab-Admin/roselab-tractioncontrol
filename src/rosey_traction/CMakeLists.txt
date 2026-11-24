@@ -40,6 +40,7 @@ add_library(
   src/slip_table_lookup.cpp
   src/traction_limiter.cpp
   src/traction_core.cpp
+  src/slip_table_gen.cpp
 )
 target_compile_features(rosey_traction_core PUBLIC cxx_std_17)
 target_include_directories(rosey_traction_core PUBLIC
@@ -66,6 +67,10 @@ add_executable(replay_bag src/replay_bag_main.cpp)
 target_link_libraries(replay_bag rosey_traction_replay)
 ament_target_dependencies(replay_bag ${NODE_DEPENDS} ${REPLAY_DEPENDS})
 
+add_executable(gen_slip_table src/gen_slip_table_main.cpp)
+target_link_libraries(gen_slip_table rosey_traction_replay)
+ament_target_dependencies(gen_slip_table ${NODE_DEPENDS} ${REPLAY_DEPENDS})
+
 ## INSTALL
 install(
   DIRECTORY include/
@@ -79,7 +84,7 @@ install(
   RUNTIME DESTINATION bin
 )
 install(
-  TARGETS traction_node replay_bag
+  TARGETS traction_node replay_bag gen_slip_table
   DESTINATION lib/${PROJECT_NAME}
 )
 install(
@@ -108,6 +113,12 @@ if(BUILD_TESTING)
     target_link_libraries(${t} rosey_traction_core)
     target_compile_definitions(${t} PRIVATE TEST_DATA_DIR="${TEST_DATA_DIR}")
   endforeach()
+
+  # Generator reproduces slip_table.h; candidate tables in tables/ match the Octave functions.
+  ament_add_gtest(software_slip_table_gen test/test_slip_table_gen.cpp)
+  target_link_libraries(software_slip_table_gen rosey_traction_core)
+  target_compile_definitions(software_slip_table_gen PRIVATE
+    INCLUDE_DIR="${PROJECT_SOURCE_DIR}/include" TABLES_DIR="${PROJECT_SOURCE_DIR}/tables")
 
   # Writes a bag from the slip-ramp scenario, replays it, compares with software_traction_replay.
   ament_add_gtest(software_replay_bag test/test_replay_bag.cpp TIMEOUT 120)
