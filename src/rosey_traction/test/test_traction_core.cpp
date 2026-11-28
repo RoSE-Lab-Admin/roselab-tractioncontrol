@@ -666,13 +666,23 @@ TEST(TractionCore, DigInFlagOnlyByCurrent)
 TEST(TractionCore, DigInBySlip)
 {
   CoreConfig c = makeConfig();
+  ASSERT_DOUBLE_EQ(c.dig_in_slip, 0.8);
+  // Slip 0.7 is past S_MAX for both soil sets but below dig_in_slip: limited, not a dig-in.
+  {
+    TractionCore core(c);
+    double pos = 0.0;
+    auto out = runCycles(core, forwardInput(currentForSlip(c, 0.7)), 30, pos);
+    ASSERT_TRUE(out.wheels[0].estimate_valid);
+    EXPECT_GT(out.wheels[0].slip_est, 0.65);
+    EXPECT_FALSE(out.dig_in);
+  }
   TractionCore core(c);
   double pos = 0.0;
-  const double i_slip = currentForSlip(c, 0.7);
+  const double i_slip = currentForSlip(c, 0.85);
   ASSERT_LT(i_slip, c.dig_in_current_a);   // only the slip criterion can fire
   auto out = runCycles(core, forwardInput(i_slip), 20, pos);
   ASSERT_TRUE(out.wheels[0].estimate_valid);
-  EXPECT_GT(out.wheels[0].slip_est, 0.6);
+  EXPECT_GT(out.wheels[0].slip_est, c.dig_in_slip);
   EXPECT_TRUE(out.dig_in);
   // A break in the condition restarts the timer.
   core.reset();

@@ -35,8 +35,9 @@ traction_node:
     # dig_in_current_a for dig_in_time_s while commanded forward sets status "dig-in" and the
     # dig_in flag. dig_in_stop (with enabled) also sends linear.x = 0 until the command returns
     # to zero. dig_in_current_a is a PLACEHOLDER: set it from the wheel characterization and the
-    # motor ratings.
-    dig_in_slip: 0.6
+    # motor ratings. dig_in_slip sits above the mlss_hopkins S_MAX (0.60 to 0.72), so the limiter
+    # acts first and dig-in means slip kept rising past it.
+    dig_in_slip: 0.8
     dig_in_current_a: 4.0
     dig_in_time_s: 2.0
     dig_in_stop: false

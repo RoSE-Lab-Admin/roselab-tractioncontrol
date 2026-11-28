@@ -117,7 +117,7 @@ struct CoreConfig
   bool load_transfer = false;              // front/rear load transfer from pitch
   // Dig-in guard. dig_in_current_a is a PLACEHOLDER: set it from the wheel characterization and
   // the motor ratings.
-  double dig_in_slip = 0.6;
+  double dig_in_slip = 0.8;   // above the mlss_hopkins S_MAX of 0.60 to 0.72
   double dig_in_current_a = 4.0;
   double dig_in_time_s = 2.0;
   bool dig_in_stop = false;
