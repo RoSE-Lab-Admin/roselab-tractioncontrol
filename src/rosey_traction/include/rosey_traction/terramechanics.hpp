@@ -134,7 +134,8 @@ std::optional<double> torqueAt(double w, double s, const Params & p, double tol 
 //   "mlss_hopkins": CSM-LHT-T-30 nominal set from Hopkins' dissertation Table 6.4, Wong-Reece
 //                   form: kappa 26278 Pa, n0 0.874, n1 0.590, c 179.9 Pa, phi 35.6 deg,
 //                   K 0.0328 m, c1 = a1 = 0.336, c2 = a2 = 0.247, c3 = 0.
-//                   rho 1801 kg/m^3 (Jehn, 90% relative density; grouser force only).
+//                   rho 1801 kg/m^3 (Jehn, 90% relative density), grouser passive force on
+//                   (kDrawbarAndTorque): Hopkins fit these values with that force in his model.
 //                   b stays 0.05158 m (Hopkins uses 0.0516).
 // nullopt for an unknown name.
 std::optional<Params> soilSet(const std::string & name);

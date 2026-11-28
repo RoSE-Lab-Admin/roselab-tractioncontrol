@@ -173,6 +173,9 @@ TEST(Terramechanics, SoilSets)
   EXPECT_DOUBLE_EQ(m->c1, 0.336);
   EXPECT_DOUBLE_EQ(m->c2, 0.247);
   EXPECT_DOUBLE_EQ(m->c3, 0.0);
+  EXPECT_DOUBLE_EQ(m->rho, 1801.0);
+  EXPECT_EQ(m->grouser_passive, rosey_traction::GrouserPassive::kDrawbarAndTorque);
+  EXPECT_EQ(ding->grouser_passive, rosey_traction::GrouserPassive::kOff);
   EXPECT_DOUBLE_EQ(m->b, 0.05158);
   EXPECT_DOUBLE_EQ(m->r, Params().r);
 
@@ -228,6 +231,7 @@ TEST(Terramechanics, NoThetaPrimeShearPoint)
 TEST(Terramechanics, MlssForcesMatchOctave)
 {
   Params p = *rosey_traction::soilSet("mlss_hopkins");
+  p.grouser_passive = rosey_traction::GrouserPassive::kOff;   // the Octave model has no F_passive
   const double thf = 25.0 * rosey_traction::kDegToRad;
   auto f = rosey_traction::wheelForces(thf, 0.2, p);
   EXPECT_NEAR(f.W, 12.536261227, 1e-8);
@@ -255,6 +259,7 @@ TEST(Terramechanics, GrouserPassiveForcePoint)
 TEST(Terramechanics, GrouserPassiveOptions)
 {
   Params off = *rosey_traction::soilSet("mlss_hopkins");
+  off.grouser_passive = rosey_traction::GrouserPassive::kOff;
   Params dp = off;
   dp.grouser_passive = rosey_traction::GrouserPassive::kDrawbar;
   Params both = off;

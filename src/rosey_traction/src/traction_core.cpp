@@ -64,6 +64,9 @@ std::string CoreConfig::validate() const
     return "com_x_from_rear_axle_m must be between 0 and wheelbase_m";
   }
   if (!(com_height_m >= 0.0)) {return "com_height_m must be >= 0";}
+  if (!(dig_in_slip > 0.0 && dig_in_slip <= 1.0)) {return "dig_in_slip must be in (0, 1]";}
+  if (!(dig_in_current_a > 0.0)) {return "dig_in_current_a must be > 0";}
+  if (!(dig_in_time_s > 0.0)) {return "dig_in_time_s must be > 0";}
   if (!(gravity > 0.0)) {return "gravity must be > 0";}
   if (!(omega_min >= 0.0)) {return "omega_min must be >= 0";}
   if (!(turn_bypass_threshold >= 0.0)) {return "turn_bypass_threshold must be >= 0";}
@@ -104,6 +107,8 @@ void TractionCore::reset()
   std::fill(warm_.begin(), warm_.end(), std::nullopt);
   std::fill(last_inputs_.begin(), last_inputs_.end(), WheelInput());
   frozen_count_ = 0;
+  dig_in_time_ = 0.0;
+  dig_in_latched_ = false;
 }
 
 void TractionCore::setEnabled(bool enabled)
@@ -265,6 +270,34 @@ CycleOutput TractionCore::step(const CycleInput & in)
     out.bypass_turning = true;
   } else {
     out.scale = limiter_.update(error, in.dt);
+  }
+
+  // Dig-in guard.
+  const bool forward = in.have_command && in.cmd_linear_x > config_.moving_cmd_min;
+  bool digging = false;
+  if (forward && telemetry_ok) {
+    for (const auto & w : out.wheels) {
+      if (std::abs(w.current) > config_.dig_in_current_a) {digging = true;}
+      if (!out.bypass_turning && w.estimate_valid && w.slip_est > config_.dig_in_slip) {
+        digging = true;
+      }
+    }
+  }
+  dig_in_time_ = digging ? dig_in_time_ + in.dt : 0.0;
+  const bool detected = digging && dig_in_time_ >= config_.dig_in_time_s - 1e-9;
+  const bool released = !in.have_command || std::abs(in.cmd_linear_x) <= config_.moving_cmd_min;
+  if (!config_.limiter.enabled || !config_.dig_in_stop || released) {
+    dig_in_latched_ = false;
+  }
+  if (detected && config_.dig_in_stop && config_.limiter.enabled && !released) {
+    dig_in_latched_ = true;
+  }
+  out.dig_in = detected || dig_in_latched_;
+  out.stop = dig_in_latched_;
+  if (out.stop) {
+    out.warnings.push_back("dig-in, stopped until linear.x returns to zero");
+  } else if (out.dig_in) {
+    out.warnings.push_back("dig-in");
   }
   return out;
 }

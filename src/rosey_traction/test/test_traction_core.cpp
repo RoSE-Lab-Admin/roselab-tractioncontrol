@@ -617,3 +617,119 @@ TEST(TractionCore, ValidateNeedsBothAxles)
   c.com_x_from_rear_axle_m = c.wheelbase_m;
   EXPECT_FALSE(c.validate().empty());
 }
+
+// Phase 5b Step 9: dig-in guard.
+
+namespace
+{
+
+CycleInput forwardInput(double current, double cmd_x = 0.2)
+{
+  CycleInput in = makeInput(3.0, current);
+  in.cmd_linear_x = cmd_x;
+  return in;
+}
+
+// Steps the core n times with changing positions (so the frozen guard stays quiet).
+CycleOutput runCycles(TractionCore & core, CycleInput in, int n, double & pos)
+{
+  CycleOutput out;
+  for (int k = 0; k < n; ++k) {
+    pos += 0.3;
+    for (auto & w : in.wheels) {
+      w.has_position = true;
+      w.position = pos;
+    }
+    out = core.step(in);
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST(TractionCore, DigInFlagOnlyByCurrent)
+{
+  CoreConfig c = makeConfig(true);   // enabled, but dig_in_stop is false by default
+  TractionCore core(c);
+  double pos = 0.0;
+  auto out = runCycles(core, forwardInput(5.0), 19, pos);   // 1.9 s above 4 A
+  EXPECT_FALSE(out.dig_in);
+  out = runCycles(core, forwardInput(5.0), 1, pos);         // 2.0 s
+  EXPECT_TRUE(out.dig_in);
+  EXPECT_FALSE(out.stop);
+  EXPECT_TRUE(hasWarning(out, "dig-in"));
+  out = runCycles(core, forwardInput(currentForSlip(c, 0.1)), 1, pos);   // condition gone
+  EXPECT_FALSE(out.dig_in);
+  EXPECT_FALSE(hasWarning(out, "dig-in"));
+}
+
+TEST(TractionCore, DigInBySlip)
+{
+  CoreConfig c = makeConfig();
+  TractionCore core(c);
+  double pos = 0.0;
+  const double i_slip = currentForSlip(c, 0.7);
+  ASSERT_LT(i_slip, c.dig_in_current_a);   // only the slip criterion can fire
+  auto out = runCycles(core, forwardInput(i_slip), 20, pos);
+  ASSERT_TRUE(out.wheels[0].estimate_valid);
+  EXPECT_GT(out.wheels[0].slip_est, 0.6);
+  EXPECT_TRUE(out.dig_in);
+  // A break in the condition restarts the timer.
+  core.reset();
+  pos = 0.0;
+  runCycles(core, forwardInput(i_slip), 15, pos);
+  runCycles(core, forwardInput(currentForSlip(c, 0.1)), 1, pos);
+  out = runCycles(core, forwardInput(i_slip), 15, pos);
+  EXPECT_FALSE(out.dig_in);
+}
+
+TEST(TractionCore, DigInStopLatchesAndReleases)
+{
+  CoreConfig c = makeConfig(true);
+  c.dig_in_stop = true;
+  TractionCore core(c);
+  double pos = 0.0;
+  auto out = runCycles(core, forwardInput(5.0), 20, pos);
+  EXPECT_TRUE(out.dig_in);
+  EXPECT_TRUE(out.stop);
+  // Current back to normal, command still forward: stays latched.
+  out = runCycles(core, forwardInput(currentForSlip(c, 0.1)), 10, pos);
+  EXPECT_TRUE(out.stop);
+  EXPECT_TRUE(out.dig_in);
+  EXPECT_TRUE(hasWarning(out, "stopped until linear.x returns to zero"));
+  // Command returns to zero: released.
+  out = runCycles(core, forwardInput(currentForSlip(c, 0.1), 0.0), 1, pos);
+  EXPECT_FALSE(out.stop);
+  EXPECT_FALSE(out.dig_in);
+  out = runCycles(core, forwardInput(currentForSlip(c, 0.1)), 5, pos);
+  EXPECT_FALSE(out.stop);
+}
+
+TEST(TractionCore, DigInMonitorModeNeverStops)
+{
+  CoreConfig c = makeConfig(false);
+  c.dig_in_stop = true;
+  TractionCore core(c);
+  double pos = 0.0;
+  const auto out = runCycles(core, forwardInput(5.0), 25, pos);
+  EXPECT_TRUE(out.dig_in);
+  EXPECT_FALSE(out.stop);
+}
+
+TEST(TractionCore, DigInNotWhileStoppedOrReversing)
+{
+  CoreConfig c = makeConfig(true);
+  c.dig_in_stop = true;
+  TractionCore core(c);
+  double pos = 0.0;
+  // High current with a zero command (e.g. holding on a slope), with no command, and reversing.
+  auto out = runCycles(core, forwardInput(5.0, 0.0), 30, pos);
+  EXPECT_FALSE(out.dig_in);
+  CycleInput none = forwardInput(5.0);
+  none.have_command = false;
+  out = runCycles(core, none, 30, pos);
+  EXPECT_FALSE(out.dig_in);
+  out = runCycles(core, forwardInput(5.0, -0.2), 30, pos);
+  EXPECT_FALSE(out.dig_in);
+  EXPECT_FALSE(out.stop);
+}

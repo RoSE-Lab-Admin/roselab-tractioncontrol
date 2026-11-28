@@ -60,6 +60,16 @@
 // false) only (b) applies, on velocity and current. A wheel that is physically stalled reports
 // omega near 0, so (a) does not fire for it.
 //
+// Dig-in guard (Hopkins Section 5.12: above 20 deg RoSEy's rear wheels sank, the motors kept
+// spinning, dug in and overheated). A cycle counts toward dig-in when the rover is commanded
+// forward (have_command and cmd_linear_x > moving_cmd_min), the telemetry is usable, and some
+// wheel has |current| > dig_in_current_a or a valid slip estimate > dig_in_slip (the slip test is
+// skipped while the turn bypass is active: skid steering slips by design). After dig_in_time_s
+// of such cycles in a row, dig_in is set and the status says "dig-in". It clears as soon as a
+// cycle does not count. With dig_in_stop and enabled, the dig-in latches instead: stop is set
+// (the runner sends linear.x = 0) until the incoming linear.x returns to zero
+// (|cmd_linear_x| <= moving_cmd_min, or no command). Monitor mode never latches.
+//
 // Scale k:
 //   - telemetry stale or frozen: k = 1, limiter reset
 //   - |angular.z| > turn_bypass_threshold: k = 1, limiter reset, bypass_turning = true
@@ -105,6 +115,12 @@ struct CoreConfig
   double com_x_from_rear_axle_m = 0.1881;  // COM ahead of the rear axle
   double com_height_m = 0.2716;            // COM above the ground plane, used with load_transfer
   bool load_transfer = false;              // front/rear load transfer from pitch
+  // Dig-in guard. dig_in_current_a is a PLACEHOLDER: set it from the wheel characterization and
+  // the motor ratings.
+  double dig_in_slip = 0.6;
+  double dig_in_current_a = 4.0;
+  double dig_in_time_s = 2.0;
+  bool dig_in_stop = false;
   double omega_min = 0.05;              // [rad/s]
   double turn_bypass_threshold = 0.05;  // [rad/s]
   double moving_cmd_min = 0.01;         // [m/s], command above this counts as moving (frozen guard)
@@ -166,6 +182,8 @@ struct CycleOutput
   double error = 0.0;              // slip error e fed to the limiter (NaN if none)
   double scale = 1.0;
   bool bypass_turning = false;
+  bool dig_in = false;             // dig-in detected (or latched)
+  bool stop = false;               // latched dig-in stop: send linear.x = 0
   std::vector<std::string> warnings;
 
   // "ok" or the warnings joined with "; ".
@@ -199,6 +217,8 @@ private:
   std::vector<std::optional<WarmStart>> warm_;
   std::vector<WheelInput> last_inputs_;
   int frozen_count_ = 0;
+  double dig_in_time_ = 0.0;   // how long the dig-in condition has held [s]
+  bool dig_in_latched_ = false;
 };
 
 }  // namespace rosey_traction

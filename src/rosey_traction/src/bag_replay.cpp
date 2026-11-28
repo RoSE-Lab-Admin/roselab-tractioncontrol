@@ -212,7 +212,7 @@ ReplayResult replayBag(
     std::filesystem::create_directories(options.out_dir);
     csv.open(options.out_dir + "/traction.csv");
     csv << "t,joint,omega,current,effort,torque,load,slip_est,theta_f,valid,s_max,t_max,e,k,"
-      "limiting,status,cmd_linear_x,out_linear_x\n";
+      "limiting,status,cmd_linear_x,out_linear_x,dig_in,dig_in_stop\n";
     if (!mocap_type.empty()) {
       mocap_csv.open(options.out_dir + "/mocap.csv");
       mocap_csv << "t,x,y,z,qx,qy,qz,qw\n";
@@ -260,7 +260,8 @@ ReplayResult replayBag(
             fmt(w.slip_est) << ',' << fmt(w.theta_f) << ',' << (w.estimate_valid ? 1 : 0) <<
             ',' << fmt(w.s_max) << ',' << fmt(w.t_max) << ',' << fmt(out.error) << ',' <<
             fmt(out.scale) << ',' << (w.limiting ? 1 : 0) << ',' << quoted(status) << ',' <<
-            fmt(r.input.cmd_linear_x) << ',' << fmt(r.cmd.twist.linear.x) << '\n';
+            fmt(r.input.cmd_linear_x) << ',' << fmt(r.cmd.twist.linear.x) << ',' <<
+            (out.dig_in ? 1 : 0) << ',' << (out.stop ? 1 : 0) << '\n';
         }
       }
       if (any_limiting) {++limiting_ticks;}

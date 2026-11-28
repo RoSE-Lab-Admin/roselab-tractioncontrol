@@ -70,6 +70,19 @@ Params loadSoilSet(const ParamGetter & get, const std::string & name)
     throw std::invalid_argument(pre + "pressure_form must be \"bekker\" or \"reece\"");
   }
   p.rho = getDouble(get, pre + "rho_kg_m3", p.rho);
+  const char * passive_names[] = {"off", "drawbar", "drawbar_and_torque"};
+  const auto passive = getString(
+    get, pre + "grouser_passive", passive_names[static_cast<int>(p.grouser_passive)]);
+  if (passive == "off") {
+    p.grouser_passive = GrouserPassive::kOff;
+  } else if (passive == "drawbar") {
+    p.grouser_passive = GrouserPassive::kDrawbar;
+  } else if (passive == "drawbar_and_torque") {
+    p.grouser_passive = GrouserPassive::kDrawbarAndTorque;
+  } else {
+    throw std::invalid_argument(
+            pre + "grouser_passive must be \"off\", \"drawbar\" or \"drawbar_and_torque\"");
+  }
   p.n0 = getDouble(get, pre + "n0", p.n0);
   p.n1 = getDouble(get, pre + "n1", p.n1);
   p.c = getDouble(get, pre + "c", p.c);
@@ -108,7 +121,7 @@ std::optional<VehiclePreset> vehiclePreset(const std::string & name)
     return VehiclePreset{14.676, 0.150, 0.3762, 0.2279, 0.2716};
   }
   if (name == "rosey_dataset_2025") {
-    return VehiclePreset{16.01, 0.1515, 0.3762, 0.1881, 0.221};
+    return VehiclePreset{16.01, 0.1515, 0.3762, 0.1881, 0.2716};
   }
   return std::nullopt;
 }
@@ -146,10 +159,14 @@ RunnerConfig loadRunnerConfig(const ParamGetter & get)
   r.imu_timeout = getDouble(get, "imu_timeout", 0.5);
   r.pitch_axis = getString(get, "pitch_axis", "pitch");
   r.pitch_sign = getDouble(get, "pitch_sign", 1.0);
+  c.dig_in_slip = getDouble(get, "dig_in_slip", c.dig_in_slip);
+  c.dig_in_current_a = getDouble(get, "dig_in_current_a", c.dig_in_current_a);
+  c.dig_in_time_s = getDouble(get, "dig_in_time_s", c.dig_in_time_s);
+  c.dig_in_stop = getBool(get, "dig_in_stop", c.dig_in_stop);
 
   // Soil: soil_set names one of the sets under soil_sets.<name>.*; every set is declared so
   // the YAML can list them all. Built-in values (soilSet()) are the defaults.
-  const auto soil_set_name = getString(get, "soil_set", "ding_wh2");
+  const auto soil_set_name = getString(get, "soil_set", "mlss_hopkins");
   std::optional<Params> chosen;
   for (const auto & name : soilSetNames()) {
     const Params s = loadSoilSet(get, name);
@@ -185,17 +202,6 @@ RunnerConfig loadRunnerConfig(const ParamGetter & get)
   p.h = getDouble(get, "wheel.h", p.h);
   p.lambda_s = getDouble(get, "wheel.lambda_s", p.lambda_s);
   p.use_theta_prime = getBool(get, "use_theta_prime", p.use_theta_prime);
-  const auto passive = getString(get, "grouser_passive", "off");
-  if (passive == "off") {
-    p.grouser_passive = GrouserPassive::kOff;
-  } else if (passive == "drawbar") {
-    p.grouser_passive = GrouserPassive::kDrawbar;
-  } else if (passive == "drawbar_and_torque") {
-    p.grouser_passive = GrouserPassive::kDrawbarAndTorque;
-  } else {
-    throw std::invalid_argument(
-      "grouser_passive must be \"off\", \"drawbar\" or \"drawbar_and_torque\"");
-  }
   p.n_int = static_cast<int>(getInt(get, "n_int", static_cast<int64_t>(p.n_int)));
 
   c.limiter.enabled = enabled;
@@ -333,6 +339,7 @@ TickResult TractionRunner::tick(const rclcpp::Time & now, double dt)
   if (in.have_command) {
     r.cmd = *last_cmd_;
     r.cmd.twist.linear.x *= r.output.scale;
+    if (r.output.stop) {r.cmd.twist.linear.x = 0.0;}   // latched dig-in
   } else if (last_cmd_.has_value()) {
     r.cmd.header.frame_id = last_cmd_->header.frame_id;
   }
@@ -364,6 +371,8 @@ rosey_traction_msgs::msg::TractionState makeStateMsg(const CycleOutput & out, bo
   state.scale = out.scale;
   state.enabled = enabled;
   state.bypass_turning = out.bypass_turning;
+  state.dig_in = out.dig_in;
+  state.dig_in_stop = out.stop;
   state.status = out.status();
   return state;
 }

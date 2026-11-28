@@ -31,19 +31,29 @@ traction_node:
     # Reported pitch only (load uses the full tilt). Settle in the Phase 4 tilt test.
     pitch_axis: "pitch"            # "pitch" or "roll"
     pitch_sign: 1.0                # REP-103: positive pitch = nose down
+    # Dig-in guard (Hopkins Section 5.12): any wheel above dig_in_slip (valid estimate) or
+    # dig_in_current_a for dig_in_time_s while commanded forward sets status "dig-in" and the
+    # dig_in flag. dig_in_stop (with enabled) also sends linear.x = 0 until the command returns
+    # to zero. dig_in_current_a is a PLACEHOLDER: set it from the wheel characterization and the
+    # motor ratings.
+    dig_in_slip: 0.6
+    dig_in_current_a: 4.0
+    dig_in_time_s: 2.0
+    dig_in_stop: false
     # Vehicle: mass, COM and wheel radius from a named preset.
     #   rosey_urdf: the rover under test (PHASE5C), from roseybot_description.urdf.xacro via
     #     scripts/urdf_mass_props.py; the software_urdf_vehicle test fails if they drift apart.
     #     wheel_r is the axle height (base_footprint is the ground plane). diff_drive uses 0.150 too.
-    #   rosey_dataset_2025: Hopkins' 2025 dataset rover, for replaying that dataset. COM centered
-    #     lengthwise (paper: 354.7 mm from the front of a 703.7 mm body). wheelbase_m (URDF value)
-    #     and com_height_m are PLACEHOLDERS until Bailey answers.
+    #   rosey_dataset_2025: Hopkins' 2025 dataset rover, for replaying that dataset. Mass and radius
+    #     from the paper, COM centered lengthwise (354.7 mm from the front of a 703.7 mm body).
+    #     wheelbase_m and com_height_m from the URDF (the URDF is the ground truth where the dataset
+    #     rover is not documented).
     vehicle: "rosey_urdf"
     vehicles:
       rosey_urdf: {mass_kg: 14.676, wheel_r: 0.150, wheelbase_m: 0.3762,
                    com_x_from_rear_axle_m: 0.2279, com_height_m: 0.2716}
       rosey_dataset_2025: {mass_kg: 16.01, wheel_r: 0.1515, wheelbase_m: 0.3762,
-                           com_x_from_rear_axle_m: 0.1881, com_height_m: 0.221}
+                           com_x_from_rear_axle_m: 0.1881, com_height_m: 0.2716}
     # Front/rear load transfer on slopes from pitch (REP-103, nose down positive). Off until the
     # tilt test settles pitch_axis and pitch_sign; the static front/rear split from the COM is
     # always used.
@@ -52,25 +62,24 @@ traction_node:
     wheel: {b: 0.05158, h: 0.013, lambda_s: 0.5, n_grousers: 18}
     # soil_set picks one of soil_sets below. The slip limits (s_max, s_min) are generated from this
     # model at startup, so they always match the soil set, wheel and mass.
-    soil_set: "ding_wh2"
+    soil_set: "mlss_hopkins"
     # true: shear displacement starts where the lug tips enter the soil (theta_f', Ding 2009
     # Eq. 17), validated against Ding's Wh2 data. false: starts at theta_f (Hopkins Eq. 3.13),
     # for comparison only.
     use_theta_prime: true
-    # Grouser passive force (Hopkins Eq. 3.4, Terzaghi local shear): "off", "drawbar" (added to
-    # DP as in Hopkins Eq. 3.2) or "drawbar_and_torque" (also F_passive * (r + h/2) on the
-    # torque). Needs the soil set's rho_kg_m3.
-    grouser_passive: "off"
     soil_sets:
+      # Each set's grouser_passive: grouser passive force (Hopkins Eq. 3.4, Terzaghi local shear),
+      # "off", "drawbar" (added to DP, Hopkins Eq. 3.2) or "drawbar_and_torque" (also
+      # F_passive * (r + h/2) on the torque, Bailey's fix). Needs rho_kg_m3.
       # Ding 2011 Table 2, n0/n1/K fitted from Ding 2009 Wh2. Bekker form, kc in kPa/m^(n-1),
-      # kphi in kPa/m^n. No density in our sources, so no grouser passive force with this set.
+      # kphi in kPa/m^n. No density in our sources, so no grouser passive force.
       ding_wh2: {pressure_form: "bekker", kc: 15.6, kphi: 2407.4, n0: 0.81, n1: 1.16, c: 250.0,
-                 phi_deg: 31.9, K: 0.011, c1: 0.5, c2: -0.3, c3: 0.0}
+                 phi_deg: 31.9, K: 0.011, c1: 0.5, c2: -0.3, c3: 0.0, grouser_passive: "off"}
       # CSM-LHT-T-30 (MLSS) nominal set, Hopkins dissertation Table 6.4. Wong-Reece form,
       # kappa in Pa. phi from Jehn's triaxial tests at 90% relative density; n0, n1, K, c1 (a1),
-      # c2 (a2) approximate, from Hopkins' mobility testing. rho (Jehn, 90% relative density) is
-      # used only by the grouser passive force.
+      # c2 (a2) approximate, from Hopkins' mobility testing. rho: Jehn, 90% relative density.
+      # The default (Ayo, 2026-11-28). Hopkins fit these values with the grouser force in.
       mlss_hopkins: {pressure_form: "reece", kappa_pa: 26278.0, n0: 0.874, n1: 0.590, c: 179.9,
                      phi_deg: 35.6, K: 0.0328, c1: 0.336, c2: 0.247, c3: 0.0,
-                     rho_kg_m3: 1801.0}
+                     rho_kg_m3: 1801.0, grouser_passive: "drawbar_and_torque"}
     n_int: 60

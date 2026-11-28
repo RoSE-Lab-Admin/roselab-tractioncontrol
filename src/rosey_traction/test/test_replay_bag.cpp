@@ -17,6 +17,7 @@
 #include "rclcpp/time.hpp"
 #include "rosey_traction/bag_replay.hpp"
 
+#include "octave_reference.hpp"
 #include "replay_scenario.hpp"
 #include "scenario_bag.hpp"
 
@@ -156,17 +157,37 @@ TEST(ReplayBag, ParamsFromYamlWithOverrides)
 
 TEST(ReplayBag, SoilSetFromYaml)
 {
+  using rosey_traction::GrouserPassive;
   using rosey_traction::Params;
   using rosey_traction::PressureForm;
-  // Default: ding_wh2, identical to the built-in Params the golden tests use.
+  // Default: mlss_hopkins with the grouser force (Ayo, 2026-11-28); the file equals the built-in set.
   std::vector<std::string> unused;
   auto c = rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {}, &unused);
   EXPECT_TRUE(unused.empty());  // every soil_sets entry in the file is read
-  const Params d;
+  const Params h = *rosey_traction::soilSet("mlss_hopkins");
+  EXPECT_EQ(c.soil_set, "mlss_hopkins");
+  EXPECT_EQ(c.core.model.pressure_form, PressureForm::kReece);
+  EXPECT_TRUE(c.core.model.use_theta_prime);
+  EXPECT_EQ(c.core.model.grouser_passive, GrouserPassive::kDrawbarAndTorque);
+  EXPECT_DOUBLE_EQ(c.core.model.kappa, h.kappa);
+  EXPECT_DOUBLE_EQ(c.core.model.rho, h.rho);
+  EXPECT_DOUBLE_EQ(c.core.model.n0, h.n0);
+  EXPECT_DOUBLE_EQ(c.core.model.n1, h.n1);
+  EXPECT_DOUBLE_EQ(c.core.model.c, h.c);
+  EXPECT_DOUBLE_EQ(c.core.model.phi, h.phi);
+  EXPECT_DOUBLE_EQ(c.core.model.K, h.K);
+  EXPECT_DOUBLE_EQ(c.core.model.c1, h.c1);
+  EXPECT_DOUBLE_EQ(c.core.model.c2, h.c2);
+
+  // ding_wh2 by name: identical to the Octave soil, force off without a second switch.
+  c = rosey_traction::loadRunnerConfigFromYaml(
+    TRACTION_YAML, {"soil_set=ding_wh2", "use_theta_prime=false"});
+  const Params d = test_ref::octaveParams();
   const Params & m = c.core.model;
   EXPECT_EQ(c.soil_set, "ding_wh2");
   EXPECT_EQ(m.pressure_form, PressureForm::kBekker);
-  EXPECT_TRUE(m.use_theta_prime);
+  EXPECT_EQ(m.grouser_passive, GrouserPassive::kOff);
+  EXPECT_FALSE(m.use_theta_prime);
   EXPECT_DOUBLE_EQ(m.kc, d.kc);
   EXPECT_DOUBLE_EQ(m.kphi, d.kphi);
   EXPECT_DOUBLE_EQ(m.n0, d.n0);
@@ -178,26 +199,12 @@ TEST(ReplayBag, SoilSetFromYaml)
   EXPECT_DOUBLE_EQ(m.c2, d.c2);
   EXPECT_DOUBLE_EQ(m.b, d.b);
 
-  // Selected by name: the file's values equal the built-in set.
-  c = rosey_traction::loadRunnerConfigFromYaml(
-    TRACTION_YAML, {"soil_set=mlss_hopkins", "use_theta_prime=false"});
-  const Params h = *rosey_traction::soilSet("mlss_hopkins");
-  EXPECT_EQ(c.soil_set, "mlss_hopkins");
-  EXPECT_EQ(c.core.model.pressure_form, PressureForm::kReece);
-  EXPECT_FALSE(c.core.model.use_theta_prime);
-  EXPECT_DOUBLE_EQ(c.core.model.kappa, h.kappa);
-  EXPECT_DOUBLE_EQ(c.core.model.n0, h.n0);
-  EXPECT_DOUBLE_EQ(c.core.model.n1, h.n1);
-  EXPECT_DOUBLE_EQ(c.core.model.c, h.c);
-  EXPECT_DOUBLE_EQ(c.core.model.phi, h.phi);
-  EXPECT_DOUBLE_EQ(c.core.model.K, h.K);
-  EXPECT_DOUBLE_EQ(c.core.model.c1, h.c1);
-  EXPECT_DOUBLE_EQ(c.core.model.c2, h.c2);
-
   // One value of a set overridden.
   c = rosey_traction::loadRunnerConfigFromYaml(
-    TRACTION_YAML, {"soil_set=mlss_hopkins", "soil_sets.mlss_hopkins.K=0.02"});
+    TRACTION_YAML, {"soil_sets.mlss_hopkins.K=0.02",
+      "soil_sets.mlss_hopkins.grouser_passive=drawbar"});
   EXPECT_DOUBLE_EQ(c.core.model.K, 0.02);
+  EXPECT_EQ(c.core.model.grouser_passive, GrouserPassive::kDrawbar);
 
   EXPECT_THROW(
     rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"soil_set=mlss"}),
@@ -205,6 +212,14 @@ TEST(ReplayBag, SoilSetFromYaml)
   EXPECT_THROW(
     rosey_traction::loadRunnerConfigFromYaml(
       TRACTION_YAML, {"soil_sets.ding_wh2.pressure_form=wong"}), std::invalid_argument);
+  EXPECT_THROW(
+    rosey_traction::loadRunnerConfigFromYaml(
+      TRACTION_YAML, {"soil_sets.mlss_hopkins.grouser_passive=on"}), std::invalid_argument);
+  // ding_wh2 has no density, so the grouser force is refused there.
+  EXPECT_THROW(
+    rosey_traction::loadRunnerConfigFromYaml(
+      TRACTION_YAML, {"soil_set=ding_wh2", "soil_sets.ding_wh2.grouser_passive=drawbar"}),
+    std::invalid_argument);
 }
 
 TEST(ReplayBag, VehicleFromYaml)
@@ -220,7 +235,6 @@ TEST(ReplayBag, VehicleFromYaml)
   EXPECT_DOUBLE_EQ(c.core.com_x_from_rear_axle_m, 0.2279);
   EXPECT_DOUBLE_EQ(c.core.com_height_m, 0.2716);
   EXPECT_FALSE(c.core.load_transfer);
-  EXPECT_EQ(c.core.model.grouser_passive, rosey_traction::GrouserPassive::kOff);
   EXPECT_EQ(c.core.model.n_grousers, 18);
   ASSERT_EQ(c.core.wheels.size(), 4u);
   EXPECT_TRUE(c.core.wheels[0].front);
@@ -233,29 +247,50 @@ TEST(ReplayBag, VehicleFromYaml)
   EXPECT_DOUBLE_EQ(u.com_x_from_rear_axle_m, c.core.com_x_from_rear_axle_m);
 
   c = rosey_traction::loadRunnerConfigFromYaml(
-    TRACTION_YAML, {"vehicle=rosey_dataset_2025", "load_transfer=true",
-      "soil_set=mlss_hopkins", "grouser_passive=drawbar_and_torque"});
+    TRACTION_YAML, {"vehicle=rosey_dataset_2025", "load_transfer=true"});
   EXPECT_EQ(c.vehicle, "rosey_dataset_2025");
   EXPECT_DOUBLE_EQ(c.core.mass_kg, 16.01);
   EXPECT_DOUBLE_EQ(c.core.model.r, 0.1515);
   EXPECT_DOUBLE_EQ(c.core.com_x_from_rear_axle_m, 0.3762 / 2.0);
-  EXPECT_DOUBLE_EQ(c.core.com_height_m, 0.221);
+  EXPECT_DOUBLE_EQ(c.core.com_height_m, 0.2716);   // from the URDF
+  EXPECT_DOUBLE_EQ(c.core.wheelbase_m, 0.3762);     // from the URDF
   EXPECT_TRUE(c.core.load_transfer);
-  EXPECT_EQ(
-    c.core.model.grouser_passive, rosey_traction::GrouserPassive::kDrawbarAndTorque);
-  EXPECT_DOUBLE_EQ(c.core.model.rho, 1801.0);
 
   EXPECT_THROW(
     rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"vehicle=rosey"}),
     std::invalid_argument);
   EXPECT_THROW(
-    rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"grouser_passive=on"}),
-    std::invalid_argument);
-  // ding_wh2 has no density, so the grouser force is refused.
-  EXPECT_THROW(
-    rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"grouser_passive=drawbar"}),
-    std::invalid_argument);
-  EXPECT_THROW(
     rosey_traction::loadRunnerConfigFromYaml(
       TRACTION_YAML, {"joint_axles=[front, front, front, front]"}), std::invalid_argument);
+}
+
+TEST(ReplayBag, RunnerSendsZeroOnLatchedDigIn)
+{
+  const auto cfg = rosey_traction::loadRunnerConfigFromYaml(
+    TRACTION_YAML, {"enabled=true", "dig_in_stop=true"});
+  rosey_traction::TractionRunner runner(cfg);
+  geometry_msgs::msg::TwistStamped cmd;
+  cmd.twist.linear.x = 0.2;
+  double angle = 0.0;
+  rosey_traction::TickResult r;
+  for (int k = 0; k < 25; ++k) {   // 2.5 s at 10 Hz, 5 A on every wheel
+    const rclcpp::Time now(1'000'000'000LL + k * 100'000'000LL, RCL_ROS_TIME);
+    angle += 0.3;
+    control_msgs::msg::DynamicJointState js;
+    for (const auto & w : cfg.core.wheels) {
+      js.joint_names.push_back(w.joint_name);
+      control_msgs::msg::InterfaceValue iv;
+      iv.interface_names = {"position", "velocity", "current"};
+      iv.values = {angle, 3.0, 5.0};
+      js.interface_values.push_back(iv);
+    }
+    runner.onJointStates(js, now);
+    runner.onCmd(cmd, now);
+    r = runner.tick(now, 0.1);
+  }
+  EXPECT_TRUE(r.output.stop);
+  EXPECT_EQ(r.cmd.twist.linear.x, 0.0);
+  const auto state = rosey_traction::makeStateMsg(r.output, true);
+  EXPECT_TRUE(state.dig_in);
+  EXPECT_TRUE(state.dig_in_stop);
 }

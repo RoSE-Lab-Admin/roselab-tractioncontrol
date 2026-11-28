@@ -105,6 +105,10 @@ public:
       config.core.model.pressure_form == PressureForm::kReece ? "Wong-Reece" : "Bekker",
       config.core.model.use_theta_prime ? "theta_f' (lug entry)" : "theta_f",
       passive[static_cast<int>(config.core.model.grouser_passive)]);
+    RCLCPP_INFO(
+      get_logger(), "dig-in guard: slip > %.2f or current > %.2f A for %.1f s while driving "
+      "forward, %s", config.core.dig_in_slip, config.core.dig_in_current_a,
+      config.core.dig_in_time_s, config.core.dig_in_stop ? "stops (when enabled)" : "flag only");
     logMode();
   }
 

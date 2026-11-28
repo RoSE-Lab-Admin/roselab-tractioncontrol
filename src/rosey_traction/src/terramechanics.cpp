@@ -181,6 +181,7 @@ std::optional<Params> soilSet(const std::string & name)
     p.c2 = 0.247;
     p.c3 = 0.0;
     p.rho = 1801.0;
+    p.grouser_passive = GrouserPassive::kDrawbarAndTorque;
     return p;
   }
   return std::nullopt;

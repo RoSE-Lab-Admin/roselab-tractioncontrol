@@ -52,7 +52,7 @@ struct RunnerConfig
   std::string imu_topic = "/imu/data";
   std::string pitch_axis = "pitch";
   double pitch_sign = 1.0;
-  std::string soil_set = "ding_wh2";   // soil set in core.model
+  std::string soil_set = "mlss_hopkins";   // soil set in core.model
   std::string vehicle = "rosey_urdf";  // vehicle preset in core (mass, COM) and core.model.r
 };
 
@@ -60,8 +60,9 @@ struct RunnerConfig
 //   rosey_urdf:         the rover under test, from roseybot_description.urdf.xacro
 //                       (scripts/urdf_mass_props.py; software_urdf_vehicle keeps them in step).
 //   rosey_dataset_2025: the rover of Hopkins' 2025 mobility dataset: 16.01 kg, r 0.1515 m, COM
-//                       centered lengthwise (paper: 354.7 mm from the front of a 703.7 mm body),
-//                       COM height 0.221 m and the URDF wheelbase as placeholders.
+//                       centered lengthwise (paper: 354.7 mm from the front of a 703.7 mm body).
+//                       Wheelbase and COM height from the URDF (Ayo, 2026-11-28: the URDF is the
+//                       ground truth where the dataset rover is not documented).
 struct VehiclePreset
 {
   double mass_kg;

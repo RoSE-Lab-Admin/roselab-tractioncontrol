@@ -1,5 +1,6 @@
 // software_slip_table_gen: the C++ generator reproduces slip_table.h (ding_wh2) byte for byte,
-// and the MLSS tables match the ones the Octave functions give (Reece form added to normalStress).
+// and the MLSS tables (grouser force off) match the ones the Octave functions give (Reece form added
+// to normalStress).
 
 #include <gtest/gtest.h>
 
@@ -37,6 +38,7 @@ TEST(SlipTableGen, ReproducesSlipTableH)
 TEST(SlipTableGen, MlssMatchesOctave)
 {
   rosey_traction::Params p = *rosey_traction::soilSet("mlss_hopkins");
+  p.grouser_passive = rosey_traction::GrouserPassive::kOff;   // the Octave model has no F_passive
   auto text = rosey_traction::formatSlipTableHeader(
     rosey_traction::generateSlipTable(p), rosey_traction::kOctaveHeaderLine);
   EXPECT_EQ(body(text), body(readFile(std::string(TABLES_DIR) + "/slip_table_mlss_hopkins.h")));
