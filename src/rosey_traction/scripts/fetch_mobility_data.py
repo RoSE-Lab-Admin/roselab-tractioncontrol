@@ -33,7 +33,8 @@ Selection, from folder names and the folder tree only, so it does not change whi
   - turning runs at 0 deg: one trial per speed:radius pair in --turns (radius as in the folder
     name; 0 is turning in place), then, up to --turn-count, one trial each from other
     speed:radius pairs, spreading over the radii with the fewest picks so far.
---per-config 0 copies every Trial_ folder found, with no filters. Files not yet synced are
+--per-config 0 takes every straight trial per (speed, slope) that passes the other filters
+(exclude, slopes, --rank-csv). Files not yet synced are
 reported and picked up by a re-run.
 --rank-csv FILE (from rank_field_trials.py) picks the cleanest instead: only trials that pass,
 lowest score first, per (speed, slope) and per turning pair; unranked trials are left out.
@@ -262,8 +263,6 @@ def field_list(src, args):
 
 def field_pick(src, args):
     """List of selected trial dirs (relative), with a printed summary."""
-    if args.per_config == 0:
-        return [rel for rel, _ in field_trials(src.root)]
     trials = [(rel, m) for rel, m in field_trials(src.root, args.exclude_regex)
               if field_complete(src.root, rel)]
     rank = None
@@ -274,6 +273,9 @@ def field_pick(src, args):
         print(f'ranked: {len(trials)} passing trials from {args.rank_csv}')
 
     def choose(items, n):
+        """n trials (0 = all), cleanest first with a rank, else spread over recording time."""
+        if n == 0:
+            return sorted(items, key=lambda rel: rank[rel]) if rank else list(items)
         return sorted(items, key=lambda rel: rank[rel])[:n] if rank else spread(items, n)
 
     slopes = [float(x) for x in args.field_slopes.split(',')]
@@ -302,7 +304,7 @@ def field_pick(src, args):
             got = choose(straight.get((v, sl), []), args.per_config)
             picked += got
             row.append(len(got))
-            if len(got) < args.per_config:
+            if args.per_config and len(got) < args.per_config:
                 short.append(f'{v:g} cm/s {sl:+g} deg: {len(got)}')
         print(f'  {sl:+6.1f}  ' + ' '.join(f'{n:2d}' for n in row))
     if short:
@@ -436,7 +438,7 @@ def cmd_fetch(src, args):
         src.download(key, dest)
         copied += 1
     print(f'done: {dest_root} ({copied} copied, {skipped} already present)')
-    if args.layout == 'field' and args.per_config:
+    if args.layout == 'field':
         field_manifest(dest_root, args)
 
 
@@ -486,7 +488,7 @@ def main():
     ap.add_argument('--prune', action='store_true',
                     help='field: delete trial folders in --dest that are no longer selected')
     ap.add_argument('--per-config', type=int, default=3,
-                    help='field: straight trials per (speed, slope); 0 = every Trial_ folder')
+                    help='field: straight trials per (speed, slope); 0 = all of them')
     ap.add_argument('--field-slopes', default=FIELD_SLOPES,
                     help='field: straight-run slopes [deg], comma separated')
     ap.add_argument('--turns', default=FIELD_TURNS,
