@@ -13,8 +13,18 @@
 //                  N_active = theta_f * n_grousers / (2 pi), z_avg = 0.6 z, c_mod = 2/3 c,
 //                  phi_mod = atan(2/3 tan phi), Nq and Nc from Hopkins Eq. 6.27 at phi_mod.
 //                  kDrawbar adds it to DP (Hopkins Eq. 3.2). kDrawbarAndTorque also adds
-//                  F_passive * (r + h/2) to T (Bailey's email: Eq. 3.2 alone under-predicts T).
+//                  F_passive * (r + h/2) to T (Bailey: Eq. 3.3 carries the grousers only
+//                  through r_s, so it under-predicts T; r + h/2 is the grouser-face centroid).
 //                  F_T, and so the tractive-force knee, is the shear integral only.
+//                  r_s and F_passive do not double-count (Hopkins p. 17): r_s moves the
+//                  tangential shear surface to the lug tips, F_passive is the normal bearing
+//                  reaction on the lug faces. z_avg = 0.6 z is a simplification, not derived
+//                  (Bailey: a candidate for fitting). N_active spans 0..theta_f, not
+//                  theta_r..theta_f. See docs/traction/PHASE5B_THESIS_UPDATE.md.
+//   Radii:         r_s = r + lambda_s*h wherever it is the more accurate radius: shear
+//                  displacement, the shear terms of W and DP, torque, and the slip ratio
+//                  s = 1 - v / (r_s omega) (Hopkins Eq. 3.10). Plain r for the rim geometry:
+//                  normal stress, sinkage and entry angle.
 //
 // The Octave script's useSlipSinkage switch is not ported: N = n0 + n1*s always.
 // The defaults are the validated variant that make_golden.m uses.
