@@ -35,7 +35,7 @@ uses the wrong soil (Ding's, not the MLSS simulant).
 1. Write `scripts/fetch_mobility_data.sh` using the AWS CLI with `--no-sign-request`. Data goes to
    `~/mobility_data` (outside the repo and outside OneDrive). Default: only `Processed_Data.csv` files.
 2. First list `Trial_Data/` and report the folder naming (how straight-line runs are labeled, number of
-   configurations, Off_Nominal_Data size). **Ask Ayo before any download over 5 GB.**
+   configurations, Off_Nominal_Data size). **Ask Ayo before any download over 10 GB** (raised from 5 GB on 2026-12-03).
 3. Download the CSVs for: all flat straight-line trials, and straight-line slope trials at
    −10, −5, +5, +10, +15, +20° for all speeds. Also one turning trial (e.g. `5.0_120.0_Right_0.0`) for the
    wheel-order check, and one raw `motor_data.mcap` for the unit check.
