@@ -5,7 +5,8 @@
 
 For every Trial_ folder under the roots (with motor, IMU and mocap bags): field_trial_to_bag.py
 writes DIR/<trial>/bag (kept between runs), then replay_bag runs on it with
-vehicle=rosey_dataset_2025 plus the --set overrides and writes DIR/<trial>/<tag>/ (traction.csv,
+vehicle=rosey_dataset_2025 and imu_orientation=standard (the dataset rover's BNO055 quaternion is
+REP-103; traction.yaml's um7_enu is for the UM7 driver) plus the --set overrides and writes DIR/<trial>/<tag>/ (traction.csv,
 mocap.csv, summary.txt). Then one row per trial goes into DIR/summary_<tag>.csv, from the steady
 window (middle 60% of the drive):
   per wheel (FL, FR, BL, BR): omega, current, torque, load, valid fraction, median slip_est
@@ -138,7 +139,8 @@ def main():
                 info = json.load(f)
             rep = os.path.join(tdir, args.tag)
             cmd = [exe, bag, '--params', os.path.abspath(args.params), '--set',
-                   'vehicle=rosey_dataset_2025', '--mocap-topic', '/mocap/pose', '--out', rep]
+                   'vehicle=rosey_dataset_2025', '--set', 'imu_orientation=standard',
+                   '--mocap-topic', '/mocap/pose', '--out', rep]
             for s in args.set:
                 cmd += ['--set', s]
             res = subprocess.run(cmd, capture_output=True, text=True)

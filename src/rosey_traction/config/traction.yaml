@@ -31,6 +31,10 @@ traction_node:
     # Reported pitch only (load uses the full tilt). Settle in the Phase 4 tilt test.
     pitch_axis: "pitch"            # "pitch" or "roll"
     pitch_sign: 1.0                # REP-103: positive pitch = nose down
+    # "um7_enu": undo um7_driver's ENU quaternion reordering (tf_ned_to_enu: true in um7.yaml),
+    # which otherwise reads level ground as tipped by the compass heading (loads 0 past 90 deg).
+    # "standard": quaternion as published (REP-103). See traction_runner.hpp.
+    imu_orientation: "um7_enu"
     # Dig-in guard (Hopkins Section 5.12): any wheel above dig_in_slip (valid estimate) or
     # dig_in_current_a for dig_in_time_s while commanded forward sets status "dig-in" and the
     # dig_in flag. dig_in_stop (with enabled) also sends linear.x = 0 until the command returns

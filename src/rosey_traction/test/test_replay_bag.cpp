@@ -294,3 +294,45 @@ TEST(ReplayBag, RunnerSendsZeroOnLatchedDigIn)
   EXPECT_TRUE(state.dig_in);
   EXPECT_TRUE(state.dig_in_stop);
 }
+
+// um7_driver with tf_ned_to_enu publishes the UM7's NED quaternion (a b c d) reordered as
+// w = c, x = b, y = -d, z = a. imu_orientation "um7_enu" must give the true tilt and the REP-103
+// pitch (nose down positive); taken as published ("standard") the same message reads as tipped
+// by about the heading angle.
+TEST(ReplayBag, RunnerUndoesUm7EnuQuaternion)
+{
+  const double roll = -3.0 * M_PI / 180.0, pitch_up = 10.0 * M_PI / 180.0;  // NED: nose up
+  const double yaw = 70.0 * M_PI / 180.0;
+  const double cr = std::cos(roll / 2), sr = std::sin(roll / 2);
+  const double cp = std::cos(pitch_up / 2), sp = std::sin(pitch_up / 2);
+  const double cy = std::cos(yaw / 2), sy = std::sin(yaw / 2);
+  const double a = cr * cp * cy + sr * sp * sy, b = sr * cp * cy - cr * sp * sy;
+  const double c = cr * sp * cy + sr * cp * sy, d = cr * cp * sy - sr * sp * cy;
+  sensor_msgs::msg::Imu imu;
+  imu.orientation.w = c;
+  imu.orientation.x = b;
+  imu.orientation.y = -d;
+  imu.orientation.z = a;
+  const rclcpp::Time now(1'000'000'000LL, RCL_ROS_TIME);
+
+  auto run = [&](const std::string & mode) {
+      const auto cfg = rosey_traction::loadRunnerConfigFromYaml(
+        TRACTION_YAML, {"imu_orientation=" + mode});
+      EXPECT_EQ(cfg.imu_orientation, mode);
+      rosey_traction::TractionRunner runner(cfg);
+      runner.onImu(imu, now);
+      return runner.tick(now, 0.0).input;
+    };
+  const auto fixed = run("um7_enu");
+  EXPECT_TRUE(fixed.imu_fresh);
+  EXPECT_NEAR(fixed.tilt_cos, std::cos(roll) * std::cos(pitch_up), 1e-9);
+  EXPECT_NEAR(fixed.pitch, -pitch_up, 1e-9);   // REP-103: nose up is negative
+  // the bug this option fixes: taken as published, the tilt read is about the heading
+  EXPECT_NEAR(run("standard").tilt_cos, std::cos(yaw), 0.05);
+
+  EXPECT_EQ(rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {}).imu_orientation,
+    "um7_enu");
+  EXPECT_THROW(
+    rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"imu_orientation=ned"}),
+    std::invalid_argument);
+}

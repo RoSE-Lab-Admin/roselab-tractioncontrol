@@ -159,6 +159,7 @@ RunnerConfig loadRunnerConfig(const ParamGetter & get)
   r.imu_timeout = getDouble(get, "imu_timeout", 0.5);
   r.pitch_axis = getString(get, "pitch_axis", "pitch");
   r.pitch_sign = getDouble(get, "pitch_sign", 1.0);
+  r.imu_orientation = getString(get, "imu_orientation", "standard");
   c.dig_in_slip = getDouble(get, "dig_in_slip", c.dig_in_slip);
   c.dig_in_current_a = getDouble(get, "dig_in_current_a", c.dig_in_current_a);
   c.dig_in_time_s = getDouble(get, "dig_in_time_s", c.dig_in_time_s);
@@ -237,6 +238,9 @@ RunnerConfig loadRunnerConfig(const ParamGetter & get)
   if (r.pitch_sign != 1.0 && r.pitch_sign != -1.0) {
     throw std::invalid_argument("pitch_sign must be 1.0 or -1.0");
   }
+  if (r.imu_orientation != "standard" && r.imu_orientation != "um7_enu") {
+    throw std::invalid_argument("imu_orientation must be \"standard\" or \"um7_enu\"");
+  }
   const auto err = c.validate();
   if (!err.empty()) {throw std::invalid_argument("traction_node parameters: " + err);}
   return r;
@@ -297,6 +301,11 @@ void TractionRunner::onImu(const sensor_msgs::msg::Imu & msg, const rclcpp::Time
   const double norm = std::sqrt(x * x + y * y + z * z + w * w);
   if (!(norm > 1e-6) || !std::isfinite(norm)) {return;}
   x /= norm; y /= norm; z /= norm; w /= norm;
+  if (config_.imu_orientation == "um7_enu") {
+    // published (w x y z) = (c b -d a) -> UM7 NED (a b c d) = (z x w -y) -> base_link (a b -c -d)
+    const double a = z, b = x, c = w, d = -y;
+    w = a; x = b; y = -c; z = -d;
+  }
 
   const double roll = std::atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y));
   const double pitch = std::asin(std::clamp(2.0 * (w * y - z * x), -1.0, 1.0));

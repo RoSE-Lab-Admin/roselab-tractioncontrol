@@ -18,6 +18,17 @@
 // bench yet. The reported pitch is configurable (pitch_axis: "pitch" or "roll", pitch_sign)
 // until the Phase 4 tilt test settles it.
 //
+// imu_orientation: "um7_enu" undoes um7_driver's ENU quaternion. With tf_ned_to_enu: true
+// (rosey_bringup um7.yaml) the driver publishes the UM7's NED quaternion (a b c d, a = scalar)
+// as w = c, x = b, y = -d, z = a (um7_driver.cpp publish_msgs). That is a reordering, not a
+// rotation: on level ground 1 - 2 (x^2 + y^2) = 1 - 2 (b^2 + d^2) is about cos(heading), so the
+// rover reads as tipped by its compass heading. Facing more than 90 deg from north, tilt_cos is
+// negative and every wheel load clamps to 0 (2026 teleop bags: 5 to 173 deg read on level
+// ground, median 86 deg; PROGRESS.md 2026-12-07). The runner recovers
+// (a b c d) = (z x w -y) and uses the base_link form (w x y z) = (a b -c -d), the driver's own
+// ROBOT_FRAME conversion: roll and pitch then match the UM7 accelerometer within 0.1 to 0.4 deg
+// on those bags. "standard" takes the quaternion as published (REP-103), for any other source.
+//
 // Command timeout. The output goes to zero no later than cmd_timeout after the last input: the
 // input counts as fresh only while it is at most (cmd_timeout - one timer period) old, so the
 // last non-zero output is never older than cmd_timeout.
@@ -52,6 +63,7 @@ struct RunnerConfig
   std::string imu_topic = "/imu/data";
   std::string pitch_axis = "pitch";
   double pitch_sign = 1.0;
+  std::string imu_orientation = "standard";   // "standard" or "um7_enu" (see above)
   std::string soil_set = "mlss_hopkins";   // soil set in core.model
   std::string vehicle = "rosey_urdf";  // vehicle preset in core (mass, COM) and core.model.r
 };
