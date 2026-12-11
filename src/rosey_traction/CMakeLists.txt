@@ -88,7 +88,7 @@ install(
   DESTINATION lib/${PROJECT_NAME}
 )
 install(
-  PROGRAMS scripts/record_run.sh scripts/analyze_run.py
+  PROGRAMS scripts/record_run.sh scripts/analyze_run.py scripts/check_wheel_sharing.py
     scripts/fetch_mobility_data.py scripts/check_mobility_data.py scripts/urdf_mass_props.py
   DESTINATION lib/${PROJECT_NAME}
 )

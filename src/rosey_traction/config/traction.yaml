@@ -28,7 +28,9 @@ traction_node:
     frozen_cycles: 10              # identical telemetry messages while moving
     cmd_timeout: 0.5               # s, output is zero no later than this after the last /cmd_vel
     imu_timeout: 0.5               # s
-    # Reported pitch only (load uses the full tilt). Settle in the Phase 4 tilt test.
+    # Which IMU angle is pitch: reported, and used by load_transfer (the up and down load uses
+    # the full tilt). The 2026 teleop bags carry the slope in roll (PROGRESS 2026-12-11); settle
+    # with the tilt test (PI_GUIDE Step 9a) before changing.
     pitch_axis: "pitch"            # "pitch" or "roll"
     pitch_sign: 1.0                # REP-103: positive pitch = nose down
     # "um7_enu": undo um7_driver's ENU quaternion reordering (tf_ned_to_enu: true in um7.yaml),
