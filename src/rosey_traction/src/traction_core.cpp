@@ -67,6 +67,11 @@ std::string CoreConfig::validate() const
   if (!(dig_in_slip > 0.0 && dig_in_slip <= 1.0)) {return "dig_in_slip must be in (0, 1]";}
   if (!(dig_in_current_a > 0.0)) {return "dig_in_current_a must be > 0";}
   if (!(dig_in_time_s > 0.0)) {return "dig_in_time_s must be > 0";}
+  if (!(current_max_a > 0.0)) {return "current_max_a must be > 0";}
+  if (!(current_hold_s >= 0.0)) {return "current_hold_s must be >= 0";}
+  if (!(dig_in_current_a < current_max_a)) {
+    return "dig_in_current_a must be below current_max_a";
+  }
   if (!(gravity > 0.0)) {return "gravity must be > 0";}
   if (!(omega_min >= 0.0)) {return "omega_min must be >= 0";}
   if (!(turn_bypass_threshold >= 0.0)) {return "turn_bypass_threshold must be >= 0";}
@@ -97,7 +102,9 @@ TractionCore::TractionCore(const CoreConfig & config)
   limits_(makeLimits(config)),
   limiter_(config.limiter),
   warm_(config.wheels.size()),
-  last_inputs_(config.wheels.size())
+  last_inputs_(config.wheels.size()),
+  last_good_(config.wheels.size()),
+  bad_time_(config.wheels.size())
 {
 }
 
@@ -106,6 +113,8 @@ void TractionCore::reset()
   limiter_.reset();
   std::fill(warm_.begin(), warm_.end(), std::nullopt);
   std::fill(last_inputs_.begin(), last_inputs_.end(), WheelInput());
+  std::fill(last_good_.begin(), last_good_.end(), std::nullopt);
+  std::fill(bad_time_.begin(), bad_time_.end(), std::nullopt);
   frozen_count_ = 0;
   dig_in_time_ = 0.0;
   dig_in_latched_ = false;
@@ -185,6 +194,34 @@ CycleOutput TractionCore::step(const CycleInput & in)
     }
   }
 
+  // Current plausibility guard (see the header): the current and effort used for torque.
+  std::vector<double> cur_used(n, 0.0);
+  std::vector<double> eff_used(n, kNaN);
+  std::vector<bool> ignored(n, false);
+  for (size_t i = 0; i < n && i < in.wheels.size(); ++i) {
+    const auto & wi = in.wheels[i];
+    cur_used[i] = wi.current;
+    eff_used[i] = wi.has_effort ? wi.effort : kNaN;
+    if (!telemetry_ok) {
+      continue;
+    }
+    if (std::isfinite(wi.current) && std::abs(wi.current) <= config_.current_max_a) {
+      last_good_[i] = GoodSample{wi.current, eff_used[i]};
+      bad_time_[i].reset();
+      continue;
+    }
+    bad_time_[i] = bad_time_[i] ? *bad_time_[i] + in.dt : 0.0;
+    const auto & name = config_.wheels[i].joint_name;
+    if (last_good_[i] && *bad_time_[i] <= config_.current_hold_s + 1e-9) {
+      cur_used[i] = last_good_[i]->current;
+      eff_used[i] = last_good_[i]->effort;
+      out.warnings.push_back(name + " current implausible, holding last good value");
+    } else {
+      ignored[i] = true;
+      out.warnings.push_back(name + " current implausible, wheel ignored");
+    }
+  }
+
   // Load.
   double tilt_cos = 1.0;
   if (in.imu_fresh && std::isfinite(in.tilt_cos) && std::isfinite(in.pitch)) {
@@ -215,14 +252,15 @@ CycleOutput TractionCore::step(const CycleInput & in)
       w.omega = in.wheels[i].omega;
       w.current = in.wheels[i].current;
       if (in.wheels[i].has_effort) {w.effort_reported = in.wheels[i].effort;}
-      w.torque = use_effort ?
-        effortToTorque(w.effort_reported, w.omega, config_.effort_offset_nm) :
-        currentToTorque(w.current, w.omega, cfg.kt, cfg.i0);
+      w.torque = ignored[i] ? kNaN : use_effort ?
+        effortToTorque(eff_used[i], w.omega, config_.effort_offset_nm) :
+        currentToTorque(cur_used[i], w.omega, cfg.kt, cfg.i0);
     }
 
     // T is 0 unless the source is above its no-load part (|I| > I0, |effort| > offset).
-    const bool torque_usable = telemetry_ok && load > 0.0 && std::isfinite(w.omega) &&
-      std::abs(w.omega) >= config_.omega_min && w.torque != 0.0;
+    const bool torque_usable = telemetry_ok && !ignored[i] && load > 0.0 &&
+      std::isfinite(w.omega) && std::abs(w.omega) >= config_.omega_min &&
+      std::isfinite(w.torque) && w.torque != 0.0;
     if (torque_usable && w.omega < 0.0) {
       any_reverse = true;
     }
@@ -276,8 +314,11 @@ CycleOutput TractionCore::step(const CycleInput & in)
   const bool forward = in.have_command && in.cmd_linear_x > config_.moving_cmd_min;
   bool digging = false;
   if (forward && telemetry_ok) {
-    for (const auto & w : out.wheels) {
-      if (std::abs(w.current) > config_.dig_in_current_a) {digging = true;}
+    for (size_t i = 0; i < n; ++i) {
+      const auto & w = out.wheels[i];
+      // Held value while the guard holds; the raw reading once a wheel is ignored.
+      const double i_dig = ignored[i] ? w.current : cur_used[i];
+      if (std::abs(i_dig) > config_.dig_in_current_a) {digging = true;}
       if (!out.bypass_turning && w.estimate_valid && w.slip_est > config_.dig_in_slip) {
         digging = true;
       }

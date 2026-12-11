@@ -743,3 +743,126 @@ TEST(TractionCore, DigInNotWhileStoppedOrReversing)
   EXPECT_FALSE(out.dig_in);
   EXPECT_FALSE(out.stop);
 }
+
+// Current plausibility guard.
+
+namespace
+{
+
+CycleInput withCurrent(CycleInput in, size_t wheel, double current)
+{
+  in.wheels[wheel].current = current;
+  return in;
+}
+
+}  // namespace
+
+TEST(TractionCore, CurrentGuardHoldsASingleSpike)
+{
+  // The 2026 teleop glitch: one 104.62 A sample on a straight. Without the guard it drives k to
+  // k_min; with it the wheel's last good current is used and nothing happens.
+  for (const bool guard : {true, false}) {
+    CoreConfig c = makeConfig(true);
+    if (!guard) {c.current_max_a = 1e9;}
+    TractionCore core(c);
+    double pos = 0.0;
+    const double i_ok = currentForSlip(c, 0.1);
+    auto out = runCycles(core, forwardInput(i_ok), 10, pos);
+    ASSERT_DOUBLE_EQ(out.scale, 1.0);
+    const double t_before = out.wheels[3].torque;
+    out = runCycles(core, withCurrent(forwardInput(i_ok), 3, 104.62), 1, pos);
+    if (guard) {
+      EXPECT_DOUBLE_EQ(out.scale, 1.0);
+      EXPECT_DOUBLE_EQ(out.wheels[3].torque, t_before);
+      EXPECT_DOUBLE_EQ(out.wheels[3].current, 104.62);   // reported as received
+      EXPECT_TRUE(out.wheels[3].estimate_valid);
+      EXPECT_TRUE(hasWarning(out, "back_right_wheel_joint current implausible, holding"));
+    } else {
+      EXPECT_LT(out.scale, 0.95);
+    }
+    out = runCycles(core, forwardInput(i_ok), 1, pos);
+    EXPECT_FALSE(hasWarning(out, "implausible"));
+  }
+}
+
+TEST(TractionCore, CurrentGuardIgnoresAWheelAfterTheHoldTime)
+{
+  CoreConfig c = makeConfig(true);
+  ASSERT_DOUBLE_EQ(c.current_hold_s, 0.5);
+  TractionCore core(c);
+  double pos = 0.0;
+  const double i_ok = currentForSlip(c, 0.1);
+  runCycles(core, forwardInput(i_ok), 10, pos);
+  // Held from the first bad cycle (0 s) through 0.5 s: 6 cycles at 10 Hz.
+  CycleOutput out;
+  for (int k = 0; k < 6; ++k) {
+    out = runCycles(core, withCurrent(forwardInput(i_ok), 0, 60.0), 1, pos);
+    EXPECT_TRUE(hasWarning(out, "front_left_wheel_joint current implausible, holding")) << k;
+    EXPECT_TRUE(out.wheels[0].estimate_valid) << k;
+  }
+  out = runCycles(core, withCurrent(forwardInput(i_ok), 0, 60.0), 1, pos);
+  EXPECT_TRUE(hasWarning(out, "front_left_wheel_joint current implausible, wheel ignored"));
+  EXPECT_FALSE(out.wheels[0].estimate_valid);
+  EXPECT_FALSE(out.wheels[0].limiting);
+  EXPECT_TRUE(std::isnan(out.wheels[0].torque));
+  EXPECT_TRUE(out.wheels[1].estimate_valid);   // the other wheels carry on
+  EXPECT_DOUBLE_EQ(out.scale, 1.0);
+  // One plausible sample brings the wheel back.
+  out = runCycles(core, forwardInput(i_ok), 1, pos);
+  EXPECT_TRUE(out.wheels[0].estimate_valid);
+  EXPECT_FALSE(hasWarning(out, "implausible"));
+}
+
+TEST(TractionCore, CurrentGuardNanAndNoGoodSampleYet)
+{
+  CoreConfig c = makeConfig(true);
+  TractionCore core(c);
+  double pos = 0.0;
+  const double i_ok = currentForSlip(c, 0.1);
+  // Implausible from the very first sample: nothing to hold, so the wheel is left out.
+  auto out = runCycles(core, withCurrent(forwardInput(i_ok), 2, -40.0), 1, pos);
+  EXPECT_TRUE(hasWarning(out, "back_left_wheel_joint current implausible, wheel ignored"));
+  EXPECT_FALSE(out.wheels[2].estimate_valid);
+  runCycles(core, forwardInput(i_ok), 3, pos);
+  // NaN counts as implausible.
+  out = runCycles(core, withCurrent(forwardInput(i_ok), 2, std::nan("")), 1, pos);
+  EXPECT_TRUE(hasWarning(out, "back_left_wheel_joint current implausible, holding"));
+  EXPECT_TRUE(out.wheels[2].estimate_valid);
+}
+
+TEST(TractionCore, CurrentGuardAndDigIn)
+{
+  CoreConfig c = makeConfig(true);
+  TractionCore core(c);
+  double pos = 0.0;
+  const double i_ok = currentForSlip(c, 0.1);
+  ASSERT_LT(i_ok, c.dig_in_current_a);
+  runCycles(core, forwardInput(i_ok), 5, pos);
+  // Glitches every other cycle for 3 s: each is held, none counts toward dig-in.
+  CycleOutput out;
+  for (int k = 0; k < 30; ++k) {
+    out = runCycles(core, (k % 2 == 0) ? withCurrent(forwardInput(i_ok), 1, 80.0) :
+        forwardInput(i_ok), 1, pos);
+    EXPECT_FALSE(out.dig_in) << k;
+  }
+  // A current stuck above the limit past the hold time does count (the conservative side).
+  out = runCycles(core, withCurrent(forwardInput(i_ok), 1, 80.0), 28, pos);
+  EXPECT_TRUE(hasWarning(out, "front_right_wheel_joint current implausible, wheel ignored"));
+  EXPECT_TRUE(out.dig_in);
+}
+
+TEST(TractionCore, CurrentGuardConfigValidates)
+{
+  auto c = makeConfig();
+  c.current_max_a = 0.0;
+  EXPECT_FALSE(c.validate().empty());
+  c = makeConfig();
+  c.current_hold_s = -0.1;
+  EXPECT_FALSE(c.validate().empty());
+  c = makeConfig();
+  c.current_max_a = c.dig_in_current_a;   // dig-in by current could never fire
+  EXPECT_FALSE(c.validate().empty());
+  c = makeConfig();
+  c.current_hold_s = 0.0;                 // no hold: a glitch drops the wheel for that cycle
+  EXPECT_EQ(c.validate(), "");
+}

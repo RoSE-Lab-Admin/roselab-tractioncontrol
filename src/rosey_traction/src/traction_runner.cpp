@@ -164,6 +164,8 @@ RunnerConfig loadRunnerConfig(const ParamGetter & get)
   c.dig_in_current_a = getDouble(get, "dig_in_current_a", c.dig_in_current_a);
   c.dig_in_time_s = getDouble(get, "dig_in_time_s", c.dig_in_time_s);
   c.dig_in_stop = getBool(get, "dig_in_stop", c.dig_in_stop);
+  c.current_max_a = getDouble(get, "current_max_a", c.current_max_a);
+  c.current_hold_s = getDouble(get, "current_hold_s", c.current_hold_s);
 
   // Soil: soil_set names one of the sets under soil_sets.<name>.*; every set is declared so
   // the YAML can list them all. Built-in values (soilSet()) are the defaults.

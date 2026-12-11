@@ -60,6 +60,18 @@
 // false) only (b) applies, on velocity and current. A wheel that is physically stalled reports
 // omega near 0, so (a) does not fire for it.
 //
+// Current plausibility guard. A wheel current that is not finite or has |I| > current_max_a is
+// a telemetry glitch, not a torque: the 2026 teleop data has one 104.6 A sample in 2.4 h (highest
+// real value 7.6 A), and on a straight that one sample would drive k to k_min for about 2.8 s.
+// Such a sample is replaced by the wheel's last good current (and effort) for up to
+// current_hold_s, timed from the first bad cycle; the status says "<joint> current implausible,
+// holding last good value". Past current_hold_s, or with no good sample yet, the wheel is left out
+// (torque NaN, no estimate, no error term) and the status says "... wheel ignored", until a
+// plausible sample arrives. WheelOutput::current always reports the current as received. The
+// dig-in test uses the held value while holding, and the raw value once the wheel is ignored, so
+// a current stuck far above the limit still counts toward dig-in (the conservative side).
+// current_max_a is a PLACEHOLDER: set it just above the motor driver's current limit.
+//
 // Dig-in guard (Hopkins Section 5.12: above 20 deg RoSEy's rear wheels sank, the motors kept
 // spinning, dug in and overheated). A cycle counts toward dig-in when the rover is commanded
 // forward (have_command and cmd_linear_x > moving_cmd_min), the telemetry is usable, and some
@@ -121,6 +133,9 @@ struct CoreConfig
   double dig_in_current_a = 4.0;
   double dig_in_time_s = 2.0;
   bool dig_in_stop = false;
+  // Current plausibility guard (see above). current_max_a is a PLACEHOLDER.
+  double current_max_a = 15.0;   // [A], |current| above this is a glitch
+  double current_hold_s = 0.5;   // [s], how long a wheel's last good current is held
   double omega_min = 0.05;              // [rad/s]
   double turn_bypass_threshold = 0.05;  // [rad/s]
   double moving_cmd_min = 0.01;         // [m/s], command above this counts as moving (frozen guard)
@@ -216,6 +231,15 @@ private:
   TractionLimiter limiter_;
   std::vector<std::optional<WarmStart>> warm_;
   std::vector<WheelInput> last_inputs_;
+  // Current plausibility guard, per wheel: last plausible sample, and how long the current has
+  // been implausible (nullopt: it is plausible).
+  struct GoodSample
+  {
+    double current = 0.0;
+    double effort = 0.0;
+  };
+  std::vector<std::optional<GoodSample>> last_good_;
+  std::vector<std::optional<double>> bad_time_;
   int frozen_count_ = 0;
   double dig_in_time_ = 0.0;   // how long the dig-in condition has held [s]
   bool dig_in_latched_ = false;

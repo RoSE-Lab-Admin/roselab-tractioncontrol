@@ -45,6 +45,13 @@ traction_node:
     dig_in_current_a: 4.0
     dig_in_time_s: 2.0
     dig_in_stop: false
+    # Current plausibility guard: a current that is not a number or above current_max_a is a
+    # telemetry glitch (one 104.6 A sample in the 2026 teleop data; highest real value 7.6 A).
+    # The wheel's last good value is held for up to current_hold_s, then the wheel is left out of
+    # the estimate until the current is plausible again. current_max_a is a PLACEHOLDER: set it
+    # just above the RoboClaw current limit (CONFIRM with Cameron). Must stay above dig_in_current_a.
+    current_max_a: 15.0
+    current_hold_s: 0.5
     # Vehicle: mass, COM and wheel radius from a named preset.
     #   rosey_urdf: the rover under test (PHASE5C), from roseybot_description.urdf.xacro via
     #     scripts/urdf_mass_props.py; the software_urdf_vehicle test fails if they drift apart.

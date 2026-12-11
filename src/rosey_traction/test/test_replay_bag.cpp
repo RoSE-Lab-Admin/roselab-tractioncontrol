@@ -264,6 +264,20 @@ TEST(ReplayBag, VehicleFromYaml)
       TRACTION_YAML, {"joint_axles=[front, front, front, front]"}), std::invalid_argument);
 }
 
+TEST(ReplayBag, CurrentGuardSettingsFromYaml)
+{
+  const auto c = rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {});
+  EXPECT_DOUBLE_EQ(c.core.current_max_a, 15.0);
+  EXPECT_DOUBLE_EQ(c.core.current_hold_s, 0.5);
+  const auto d = rosey_traction::loadRunnerConfigFromYaml(
+    TRACTION_YAML, {"current_max_a=12", "current_hold_s=0.3"});
+  EXPECT_DOUBLE_EQ(d.core.current_max_a, 12.0);
+  EXPECT_DOUBLE_EQ(d.core.current_hold_s, 0.3);
+  EXPECT_THROW(
+    rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"current_max_a=3"}),
+    std::invalid_argument);   // below dig_in_current_a
+}
+
 TEST(ReplayBag, RunnerSendsZeroOnLatchedDigIn)
 {
   const auto cfg = rosey_traction::loadRunnerConfigFromYaml(
