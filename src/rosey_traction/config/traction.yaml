@@ -30,7 +30,7 @@ traction_node:
     imu_timeout: 0.5               # s
     # Which IMU angle is pitch: reported, and used by load_transfer (the up and down load uses
     # the full tilt). The 2026 teleop bags carry the slope in roll (PROGRESS 2026-12-11); settle
-    # with the tilt test (PI_GUIDE Step 9a) before changing.
+    # with the tilt test (PI_GUIDE Step 10b) before changing.
     pitch_axis: "pitch"            # "pitch" or "roll"
     pitch_sign: 1.0                # REP-103: positive pitch = nose down
     # "um7_enu": undo um7_driver's ENU quaternion reordering (tf_ned_to_enu: true in um7.yaml),
@@ -50,24 +50,31 @@ traction_node:
     # Current plausibility guard: a current that is not a number or above current_max_a is a
     # telemetry glitch (one 104.6 A sample in the 2026 teleop data; highest real value 7.6 A).
     # The wheel's last good value is held for up to current_hold_s, then the wheel is left out of
-    # the estimate until the current is plausible again. current_max_a is a PLACEHOLDER: set it
-    # just above the RoboClaw current limit (CONFIRM with Cameron). Must stay above dig_in_current_a.
+    # the estimate until the current is plausible again. current_max_a 15 A confirmed by Ayo
+    # (2026-12-11). Must stay above dig_in_current_a.
     current_max_a: 15.0
     current_hold_s: 0.5
     # Vehicle: mass, COM and wheel radius from a named preset.
-    #   rosey_urdf: the rover under test (PHASE5C), from roseybot_description.urdf.xacro via
-    #     scripts/urdf_mass_props.py; the software_urdf_vehicle test fails if they drift apart.
-    #     wheel_r is the axle height (base_footprint is the ground plane). diff_drive uses 0.150 too.
-    #   rosey_dataset_2025: Hopkins' 2025 dataset rover, for replaying that dataset. Mass and radius
-    #     from the paper, COM centered lengthwise (354.7 mm from the front of a 703.7 mm body).
-    #     wheelbase_m and com_height_m from the URDF (the URDF is the ground truth where the dataset
-    #     rover is not documented).
-    vehicle: "rosey_urdf"
+    #   rosey1: the rover under test (Rosey 1, Ayo 2026-12-11), as documented by Hopkins
+    #     (dissertation Section 5.3.1): 16.01 kg, r 0.1515 m, 703.7 x 422.0 x 405.2 mm, COM 354.7 mm
+    #     from the front (centred within 3 mm) and 220.9 mm up. wheelbase_m: 703.7 mm less two
+    #     grouser-tip radii (151.5 + 13 mm), MEASURE. Does not include the mast camera over the
+    #     rear wheels: weigh each axle (PI_GUIDE Step 9, W0) and update mass_kg and
+    #     com_x_from_rear_axle_m here.
+    #   rosey_dataset_2025: the same rover as configured for Hopkins' 2025 dataset, for replaying
+    #     that dataset (kept separate so dataset replays do not move when rosey1 is updated).
+    #   fitrosey_urdf: FitRosey (Rosey 2), from rosey_description's roseybot_description.urdf.xacro
+    #     via scripts/urdf_mass_props.py (software_urdf_vehicle keeps them in step). Not the rover
+    #     under test; the default until 2026-12-11. The drive controller (roseybot_controllers.yaml)
+    #     still uses FitRosey's wheel_radius 0.150 and wheel_separation 0.3365.
+    vehicle: "rosey1"
     vehicles:
-      rosey_urdf: {mass_kg: 14.676, wheel_r: 0.150, wheelbase_m: 0.3762,
-                   com_x_from_rear_axle_m: 0.2279, com_height_m: 0.2716}
-      rosey_dataset_2025: {mass_kg: 16.01, wheel_r: 0.1515, wheelbase_m: 0.3762,
-                           com_x_from_rear_axle_m: 0.1881, com_height_m: 0.2716}
+      rosey1: {mass_kg: 16.01, wheel_r: 0.1515, wheelbase_m: 0.3747,
+               com_x_from_rear_axle_m: 0.18735, com_height_m: 0.2209}
+      rosey_dataset_2025: {mass_kg: 16.01, wheel_r: 0.1515, wheelbase_m: 0.3747,
+                           com_x_from_rear_axle_m: 0.18735, com_height_m: 0.2209}
+      fitrosey_urdf: {mass_kg: 14.676, wheel_r: 0.150, wheelbase_m: 0.3762,
+                      com_x_from_rear_axle_m: 0.2279, com_height_m: 0.2716}
     # Front/rear load transfer on slopes from pitch (REP-103, nose down positive). Off until the
     # tilt test settles pitch_axis and pitch_sign; the static front/rear split from the COM is
     # always used.

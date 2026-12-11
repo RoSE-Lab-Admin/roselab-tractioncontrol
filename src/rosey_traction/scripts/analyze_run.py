@@ -11,7 +11,7 @@ Steps:
      and project the velocity onto the rover's forward axis (body x from the mocap orientation,
      rotated by --heading-offset-deg if the mocap rigid body is not aligned with the rover).
   2. Kinematic slip per wheel: s = 1 - v / (r_s * omega), r_s from the replay's summary.txt (the
-     model's r + lambda_s*h: 0.1565 m for rosey_urdf, 0.158 m for the 2025 dataset rover), only where
+     model's r + lambda_s*h: 0.158 m for rosey1 and the 2025 dataset rover, 0.1565 m for fitrosey_urdf), only where
      omega > omega_min (forward driving).
   3. slip_est vs kinematic slip, per wheel: bias and RMSE, overall and where kinematic slip
      <= --s-ok (0.35). Per tick: false alarms (the limiter would act, e > 0, while every wheel's
@@ -120,7 +120,7 @@ def r_s_from_summary(folder):
                     return float(m.group(1))
     except OSError:
         pass
-    sys.exit(f'no "shearing radius r_s" in {path}; pass --r-s (0.1565 m for rosey_urdf)')
+    sys.exit(f'no "shearing radius r_s" in {path}; pass --r-s (0.158 m for rosey1)')
 
 
 def main():

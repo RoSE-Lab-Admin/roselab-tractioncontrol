@@ -10,7 +10,7 @@ wheelbase, track, axle height and the static front/rear split.
 The URDF is read directly when it uses no xacro features beyond the namespace; otherwise it is
 expanded with `xacro` first (must be on PATH).
 
---check FILE: compare with the vehicles.rosey_urdf preset in traction.yaml (mass within 0.01 kg,
+--check FILE: compare with the vehicles.fitrosey_urdf preset in traction.yaml (mass within 0.01 kg,
 lengths within 1 mm) and exit 1 on a mismatch. software_urdf_vehicle runs this, so a URDF change
 cannot leave the preset stale.
 """
@@ -151,7 +151,7 @@ def check(g, yaml_path):
     import yaml   # only needed for --check
     doc = yaml.safe_load(open(yaml_path))
     params = doc['traction_node']['ros__parameters']
-    v = params['vehicles']['rosey_urdf']
+    v = params['vehicles']['fitrosey_urdf']
     want = {
         'mass_kg': (g['mass'], MASS_TOL),
         'wheel_r': (g['axle_z'], LENGTH_TOL),
@@ -167,9 +167,9 @@ def check(g, yaml_path):
         if not ok:
             bad.append(key)
     if bad:
-        print(f'vehicles.rosey_urdf in {yaml_path} disagrees with the URDF: {", ".join(bad)}')
+        print(f'vehicles.fitrosey_urdf in {yaml_path} disagrees with the URDF: {", ".join(bad)}')
         return 1
-    print('vehicles.rosey_urdf matches the URDF')
+    print('vehicles.fitrosey_urdf matches the URDF')
     return 0
 
 

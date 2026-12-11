@@ -70,7 +70,7 @@
 // plausible sample arrives. WheelOutput::current always reports the current as received. The
 // dig-in test uses the held value while holding, and the raw value once the wheel is ignored, so
 // a current stuck far above the limit still counts toward dig-in (the conservative side).
-// current_max_a is a PLACEHOLDER: set it just above the motor driver's current limit.
+// current_max_a 15 A confirmed by Ayo (2026-12-11).
 //
 // Dig-in guard (Hopkins Section 5.12: above 20 deg RoSEy's rear wheels sank, the motors kept
 // spinning, dug in and overheated). A cycle counts toward dig-in when the rover is commanded
@@ -120,7 +120,7 @@ struct CoreConfig
 {
   std::vector<WheelConfig> wheels;
   // Vehicle. The defaults are the Octave reference rover (16.01 kg, COM centered between the
-  // axles); traction.yaml selects a vehicle preset (rosey_urdf by default).
+  // axles); traction.yaml selects a vehicle preset (rosey1 by default).
   double mass_kg = 16.01;
   double gravity = 9.81;
   double wheelbase_m = 0.3762;             // axle to axle
@@ -133,7 +133,7 @@ struct CoreConfig
   double dig_in_current_a = 4.0;
   double dig_in_time_s = 2.0;
   bool dig_in_stop = false;
-  // Current plausibility guard (see above). current_max_a is a PLACEHOLDER.
+  // Current plausibility guard (see above). current_max_a 15 A confirmed by Ayo (2026-12-11).
   double current_max_a = 15.0;   // [A], |current| above this is a glitch
   double current_hold_s = 0.5;   // [s], how long a wheel's last good current is held
   double omega_min = 0.05;              // [rad/s]

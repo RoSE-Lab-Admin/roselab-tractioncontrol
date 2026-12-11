@@ -2,7 +2,7 @@
 """check_wheel_sharing.py: how do the four wheels share the torque on straight driving?
 
     ros2 run rosey_traction check_wheel_sharing.py <bag> [--cmd-topic /cmd_vel]
-        [--rear-load-frac 0.394]
+        [--rear-load-frac 0.5]
 
 Reads /dynamic_joint_states and the joystick command from a recorded run on the ground (a
 monitor-mode run from record_run.sh is ideal) and looks only at straight forward driving
@@ -13,7 +13,7 @@ current next to its share of the weight.
 
 Why: the controller compares each wheel's torque with a limit set by that wheel's load. In the
 2026 teleop runs the rear wheels carried most of the current although they carry less weight
-(39% at the URDF centre of mass), the front wheels often braked, and 99% of the over-limit
+(50% for Rosey 1 as documented, before its rear mast camera), the front wheels often braked, and 99% of the over-limit
 moments were on the rear joints. Run this before and after any change (wiring, centre of mass,
 speed-controller gains) to see whether the sharing moved.
 
@@ -21,10 +21,10 @@ What it cannot tell: whether the wiring is right. A RoboClaw channel whose motor
 belong to different wheels, and correct wiring with the speed loops of two wheels on one side
 pushing against each other through the ground, give the same pattern in driving data: each
 wheel's current follows the other wheel's speed on its side more than its own. The correlation
-table is printed for reference only. The wiring is checked on the stand (PI_GUIDE.md Step 9b).
+table is printed for reference only. The wiring is checked on the bench (PI_GUIDE.md Steps 9 and 10).
 
---rear-load-frac: the rear axle's share of the weight. Default 0.394 from the URDF centre of
-mass; use the value from weighing each axle (Step 9b, W0).
+--rear-load-frac: the rear axle's share of the weight. Default 0.5 (Rosey 1, centre of mass
+centred lengthwise, without its mast camera); use the value from weighing each axle (Step 9b, W0).
 """
 
 import argparse
@@ -125,7 +125,7 @@ def report(bag, res, rear_load_frac):
           f'   (rear share of the weight: {rear_load_frac:.0%})')
     print('  If torque followed load the two would be close. A much larger current share means the'
           '\n  rear wheels do more of the work than their load suggests, so they reach their limit'
-          '\n  first (PI_GUIDE.md Step 9b and Step 11).')
+          '\n  first (PI_GUIDE.md Steps 9, 10 and 13).')
     print('\nfor reference only (does not show the wiring, see the docstring):')
     print('correlation of each joint\'s current (rows) with each wheel\'s relative speed (columns)')
     print('         ' + ''.join(f'{s:>8}' for s in SHORT))
@@ -137,8 +137,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('bag')
     ap.add_argument('--cmd-topic', default='/cmd_vel')
-    ap.add_argument('--rear-load-frac', type=float, default=0.394,
-                    help='rear axle share of the weight (default 0.394, URDF centre of mass)')
+    ap.add_argument('--rear-load-frac', type=float, default=0.5,
+                    help='rear axle share of the weight (default 0.5, Rosey 1 without its mast camera)')
     a = ap.parse_args()
     js, cmds = read_bag(a.bag, a.cmd_topic)
     res = analyze(js, cmds)

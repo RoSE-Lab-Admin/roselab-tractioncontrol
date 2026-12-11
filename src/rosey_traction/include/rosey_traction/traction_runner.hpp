@@ -65,16 +65,22 @@ struct RunnerConfig
   double pitch_sign = 1.0;
   std::string imu_orientation = "standard";   // "standard" or "um7_enu" (see above)
   std::string soil_set = "mlss_hopkins";   // soil set in core.model
-  std::string vehicle = "rosey_urdf";  // vehicle preset in core (mass, COM) and core.model.r
+  std::string vehicle = "rosey1";  // vehicle preset in core (mass, COM) and core.model.r
 };
 
 // Vehicle presets (traction.yaml vehicles.<name>.*):
-//   rosey_urdf:         the rover under test, from roseybot_description.urdf.xacro
+//   rosey1:             the rover under test (Rosey 1, Ayo 2026-12-11), as documented by Hopkins
+//                       (dissertation Section 5.3.1): 16.01 kg, r 0.1515 m, 703.7 x 422.0 x
+//                       405.2 mm, COM 354.7 mm from the front (centred within 3 mm) and 220.9 mm
+//                       up. Axle spacing 0.3747 m = 703.7 mm less two grouser-tip radii
+//                       (151.5 + 13 mm); MEASURE. Its mast camera over the rear wheels is not in
+//                       these numbers: weigh each axle (PI_GUIDE Step 9, W0) and update.
+//   rosey_dataset_2025: the same rover as configured for Hopkins' 2025 mobility dataset (same
+//                       numbers; kept separate so dataset replays do not move when rosey1 is
+//                       updated from the weighing).
+//   fitrosey_urdf:      FitRosey (Rosey 2), from rosey_description's roseybot_description.urdf.xacro
 //                       (scripts/urdf_mass_props.py; software_urdf_vehicle keeps them in step).
-//   rosey_dataset_2025: the rover of Hopkins' 2025 mobility dataset: 16.01 kg, r 0.1515 m, COM
-//                       centered lengthwise (paper: 354.7 mm from the front of a 703.7 mm body).
-//                       Wheelbase and COM height from the URDF (Ayo, 2026-11-28: the URDF is the
-//                       ground truth where the dataset rover is not documented).
+//                       The default until 2026-12-11; not the rover under test.
 struct VehiclePreset
 {
   double mass_kg;

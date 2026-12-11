@@ -120,7 +120,8 @@ if(BUILD_TESTING)
   target_compile_definitions(software_slip_table_gen PRIVATE
     INCLUDE_DIR="${PROJECT_SOURCE_DIR}/include" TABLES_DIR="${PROJECT_SOURCE_DIR}/tables")
 
-  # The rosey_urdf vehicle preset in traction.yaml must match the URDF (mass 0.01 kg, lengths 1 mm).
+  # The fitrosey_urdf vehicle preset in traction.yaml must match the FitRosey URDF in rosey_description
+  # (mass 0.01 kg, lengths 1 mm). The default preset, rosey1, is documented in traction.yaml.
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME software_urdf_vehicle
     COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/urdf_mass_props.py

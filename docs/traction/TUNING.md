@@ -35,7 +35,7 @@ at s = 0.9. Without the torque term, the error would go silent exactly when slip
 
 When the estimate is valid, the torque term rarely matters. The model torque rises with slip
 (checked by the `TorqueAndSlipTermsAgreeInSign` test), so `T > t_max` and `s > s_max` always happen
-together. How much it adds depends on the soil set. Flat ground, `rosey_urdf` (front wheel 43.61 N,
+together. How much it adds depends on the soil set. Flat ground, `fitrosey_urdf` (front wheel 43.61 N,
 rear wheel 28.38 N):
 
 | soil set | wheel | s | T [N m] | dT/ds | torque term | slip term |
@@ -71,10 +71,10 @@ dropping out at high slip, options are to scale the torque term by the local slo
 | `k_min` | 0.2 | Lowest scale. The rover never drops below `k_min * linear.x`. | Keeps some forward motion; stopping completely on soft soil can dig in. |
 | `turn_bypass_threshold` | 0.05 rad/s | Above this `|angular.z|`, commands pass through unchanged and the integral resets. | Skid steering slips by design, and the model is for straight driving. |
 | `omega_min` | 0.05 rad/s | No estimate below this wheel speed. | Slip is not defined for a stopped wheel. |
-| `kt_nm_per_a`, `i0_a` | 1.77, 0.15 | Current to wheel torque, per joint. | PLACEHOLDERS (bench mean). Errors here shift every estimate. At `s_max` on flat ground (`rosey_urdf`, default `mlss_hopkins`): front wheel t_max = 5.61 N m (3.32 A), rear 3.93 N m (2.37 A). Kt 10% too low reads as s = 0.45 (front) or 0.51 (rear) instead of 0.65 / 0.69; Kt 10% too high gives 6.17 / 4.32 N m, still below T(0.9) = 6.23 / 4.34 N m, so the estimate stays valid but reads high. With `ding_wh2`: t_max 3.74 / 2.52 N m (2.26 / 1.57 A), and Kt 10% too high pushes T above T(0.9), so only the torque term remains. Replace with the wheel characterization. |
+| `kt_nm_per_a`, `i0_a` | 1.77, 0.15 | Current to wheel torque, per joint. | PLACEHOLDERS (bench mean). Errors here shift every estimate. At `s_max` on flat ground (`fitrosey_urdf`, default `mlss_hopkins`): front wheel t_max = 5.61 N m (3.32 A), rear 3.93 N m (2.37 A). Kt 10% too low reads as s = 0.45 (front) or 0.51 (rear) instead of 0.65 / 0.69; Kt 10% too high gives 6.17 / 4.32 N m, still below T(0.9) = 6.23 / 4.34 N m, so the estimate stays valid but reads high. With `ding_wh2`: t_max 3.74 / 2.52 N m (2.26 / 1.57 A), and Kt 10% too high pushes T above T(0.9), so only the torque term remains. Replace with the wheel characterization. |
 | `torque_source` | "current" | Where wheel torque comes from: `"current"` uses `Kt * (|I| - I0)`; `"effort"` uses the hardware effort interface minus `effort_offset_nm`. | Effort is `current * 1.784` with no I0 offset and no sign, so it reads about 0.45 N m at no-load current. Without an offset that shows up as extra slip: small at low slip, where the torque curve is steep, large near `s_max`, where it is flat. Both values are published in `/traction/state` (`torque` and `effort_reported`) for comparison. |
 | `effort_offset_nm` | 0.0 | Subtracted from `|effort|` when `torque_source` is `"effort"`. | Set it from the bench (effort on a lifted wheel at no load) before switching to effort. |
-| `vehicle` | "rosey_urdf" | Vehicle preset under `vehicles.<name>`: `mass_kg`, `wheel_r`, `wheelbase_m`, `com_x_from_rear_axle_m`, `com_height_m`. `rosey_urdf` is the rover under test, from the URDF (14.676 kg, r 0.150 m, COM 0.2279 m ahead of the rear axle, 0.2716 m high). `rosey_dataset_2025` is Hopkins' dataset rover (16.01 kg, r 0.1515 m, COM centered; wheelbase and COM height from the URDF, Ayo 2026-11-28), for replaying that dataset. | `software_urdf_vehicle` fails if `rosey_urdf` and the URDF disagree (0.01 kg, 1 mm); rerun `scripts/urdf_mass_props.py` after a URDF change. `rosey_dataset_2025` with `soil_set=ding_wh2` reproduces the Octave `slip_table.h` exactly. |
+| `vehicle` | "rosey1" | Vehicle preset under `vehicles.<name>`: `mass_kg`, `wheel_r`, `wheelbase_m`, `com_x_from_rear_axle_m`, `com_height_m`. `rosey1` is the rover under test (Rosey 1, Ayo 2026-12-11), as documented in Hopkins Section 5.3.1: 16.01 kg, r 0.1515 m, COM centred (0.18735 m ahead of the rear axle), 0.2209 m high, wheelbase 0.3747 m derived from the 703.7 mm length (MEASURE). It does not include the mast camera over the rear wheels; weigh each axle (PI_GUIDE Step 9, W0). `rosey_dataset_2025` is the same rover for replaying Bailey's 2025 dataset. `fitrosey_urdf` is FitRosey (Rosey 2) from the URDF (14.676 kg, r 0.150 m, COM 0.2279 m ahead of the rear axle, 0.2716 m high); it was the default (named `fitrosey_urdf`) until 2026-12-11. | `software_urdf_vehicle` fails if `fitrosey_urdf` and the URDF disagree (0.01 kg, 1 mm); rerun `scripts/urdf_mass_props.py` after a URDF change. `software_replay_bag` fails if a preset in traction.yaml and the one built into the node disagree. |
 | `joint_axles` | front, front, rear, rear | Which axle each joint in `joint_names` is on. | |
 | `load_transfer` | false | Front/rear load transfer from pitch (see "Wheel loads"). | Off until the tilt test settles `pitch_axis` and `pitch_sign`: the sign of the transfer follows the pitch sign. The static split from the COM is always on. |
 | `stale_timeout` | 0.5 s | `/dynamic_joint_states` older than this: `k = 1`, warning. | |
@@ -83,7 +83,7 @@ dropping out at high slip, options are to scale the torque term by the local slo
 | `cmd_timeout` | 0.5 s | Output goes to zero no later than this after the last `/cmd_vel`. | |
 | `imu_timeout` | 0.5 s | IMU older than this: flat ground assumed. | |
 | `dig_in_slip` | 0.8 | Dig-in guard: a wheel with a valid slip estimate above this counts toward dig-in (not while the turn bypass is active). | Kept above S_MAX so the limiter acts first: `mlss_hopkins` S_MAX is 0.60 to 0.72, `ding_wh2` 0.34 to 0.44. A dig-in therefore means slip kept rising after the limiter cut speed. The estimator is valid up to s = 0.9, so do not set it above about 0.85. Lower it (for example 0.6) only as an early warning. |
-| `dig_in_current_a` | 4.0 A | Dig-in guard: a wheel above this current counts toward dig-in. | PLACEHOLDER: set from the wheel characterization and the motor ratings. With `mlss_hopkins` the rear wheel needs 3.4 A (`rosey_urdf`) to 4.1 A (`rosey_dataset_2025`) at t_max on 20 deg, so 4.0 A is inside normal climbing there. |
+| `dig_in_current_a` | 4.0 A | Dig-in guard: a wheel above this current counts toward dig-in. | PLACEHOLDER: set from the wheel characterization and the motor ratings. With `mlss_hopkins` the rear wheel needs 3.4 A (`fitrosey_urdf`) to 4.1 A (`rosey_dataset_2025`) at t_max on 20 deg, so 4.0 A is inside normal climbing there. |
 | `dig_in_time_s` | 2.0 s | How long the condition must hold, while commanded forward (`linear.x > moving_cmd_min`), before `dig_in` is set and the status says "dig-in". Any cycle without the condition restarts the timer. | |
 | `dig_in_stop` | false | With `enabled`, a dig-in latches: linear.x is sent as 0 until the incoming linear.x returns to zero. Flag only when false, and always in monitor mode. | `dig_in` and `dig_in_stop` are published in `/traction/state` and written to `traction.csv` by `replay_bag`. |
 | `pitch_axis`, `pitch_sign` | pitch, 1 | Reported pitch only. The load uses the full tilt and does not depend on these. | Settle in the bench tilt test. |
@@ -164,7 +164,7 @@ ros2 run rosey_traction analyze_run.py <run>/bag_replay
 
 `replay_bag` writes `traction.csv` (one row per tick per wheel), `summary.txt` and, with a mocap
 topic, `mocap.csv`. `analyze_run.py` computes kinematic slip from mocap
-(`s = 1 - v / (r_s * omega)`, r_s from the replay's `summary.txt`: 0.1565 m for `rosey_urdf`), compares it with `slip_est` (bias and RMSE, overall
+(`s = 1 - v / (r_s * omega)`, r_s from the replay's `summary.txt`: 0.1565 m for `fitrosey_urdf`), compares it with `slip_est` (bias and RMSE, overall
 and for slip <= 0.35), counts false alarms and misses of the limiter, and plots slip, k and
 effort vs torque into `<folder>/analysis/`. It needs numpy and matplotlib only.
 
@@ -204,7 +204,7 @@ ros2 run rosey_traction gen_slip_table --set load_transfer=true --wheels 0,10,20
 `src/rosey_traction/tables/` holds the MLSS tables for the Octave rover (r 0.1515 m, 16.01 kg) with
 the grouser force off; they are fixtures for the Octave cross-check, not used by the node.
 
-### Comparison (2026-11-24, `rosey_urdf`: 14.676 kg, r 0.150 m)
+### Comparison (2026-11-24, `fitrosey_urdf`: 14.676 kg, r 0.150 m)
 
 `S_MAX` per load and the steepest incline each table says is feasible (`S_MIN` reached at or below
 `S_MAX`), on the 0, 5, 10, 15, 20 deg grid.
@@ -235,8 +235,9 @@ rear axle  = m*g*(a_f*tilt_cos + h*sin(alpha)) / L      (sin terms only with loa
 ```
 
 Each axle load is clamped to `[0, m*g*tilt_cos]` and split equally left and right (no lateral
-transfer). For `rosey_urdf` the flat split is 0.606 front / 0.394 rear: 43.6 N per front wheel,
-28.4 N per rear wheel (equal split would be 36.0 N). The front axle unloads completely at
+transfer). For `fitrosey_urdf` the flat split is 0.606 front / 0.394 rear: 43.6 N per front wheel,
+28.4 N per rear wheel (equal split would be 36.0 N). For `rosey1` (the default since 2026-12-11)
+the split is even: 39.3 N per wheel, t_max 5.19 N m on mlss_hopkins. The front axle unloads completely at
 `atan(a_r/h)` = 40.0 deg uphill (static tip-over). For dataset replays the pitch should come from
 the mocap orientation (the dataset replay tool is not written yet, Phase 5 Step 3).
 
@@ -244,9 +245,9 @@ Per-wheel load and limits with `load_transfer: true` (`gen_slip_table --wheels 0
 
 | vehicle | uphill | front wheel [N] | rear wheel [N] | s_max front / rear, ding_wh2 | s_max front / rear, mlss_hopkins + grouser force |
 |---|---|---|---|---|---|
-| rosey_urdf | 0 | 43.61 | 28.38 | 0.360 / 0.406 | 0.646 / 0.686 |
-| rosey_urdf | 10 | 33.92 | 36.97 | 0.384 / 0.372 | 0.680 / 0.672 |
-| rosey_urdf | 20 | 23.20 | 44.44 | 0.427 / 0.360 | 0.707 / 0.642 |
+| fitrosey_urdf | 0 | 43.61 | 28.38 | 0.360 / 0.406 | 0.646 / 0.686 |
+| fitrosey_urdf | 10 | 33.92 | 36.97 | 0.384 / 0.372 | 0.680 / 0.672 |
+| fitrosey_urdf | 20 | 23.20 | 44.44 | 0.427 / 0.360 | 0.707 / 0.642 |
 | rosey_dataset_2025 | 0 | 39.26 | 39.26 | 0.363 / 0.363 | 0.663 / 0.663 |
 | rosey_dataset_2025 | 10 | 28.82 | 48.51 | 0.405 / 0.360 | 0.685 / 0.626 |
 | rosey_dataset_2025 | 20 | 17.51 | 56.29 | 0.440 / 0.340 | 0.720 / 0.615 |

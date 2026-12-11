@@ -30,10 +30,12 @@ namespace
 constexpr char kMocapTopic[] = "/mocap/rosey/pose";
 
 // traction_node defaults, as the node would load them with no params file.
-RunnerConfig defaultRunnerConfig(bool enabled)
+RunnerConfig defaultRunnerConfig(bool enabled, const std::string & vehicle = "rosey1")
 {
   auto c = rosey_traction::loadRunnerConfig(
-    [](const std::string &, const rclcpp::ParameterValue & def) {return def;});
+    [&vehicle](const std::string & name, const rclcpp::ParameterValue & def) {
+      return name == "vehicle" ? rclcpp::ParameterValue(vehicle) : def;
+    });
   c.core.limiter.enabled = enabled;
   return c;
 }
@@ -67,7 +69,10 @@ size_t countLines(const fs::path & p)
 
 TEST(ReplayBag, MatchesInMemoryReplay)
 {
-  const auto runner_config = defaultRunnerConfig(true);
+  // The scenario gives every wheel the torque of an equal load split and ramps slip to 0.6, below
+  // the mlss_hopkins knee (about 0.65). FitRosey's front-heavy split sets a lower rear limit, so
+  // the rear wheels go over it and the limiter acts; with rosey1's even split it would not.
+  const auto runner_config = defaultRunnerConfig(true, "fitrosey_urdf");
   const replay::Options opt;
   ASSERT_DOUBLE_EQ(runner_config.rate_hz, opt.rate_hz);
   const auto rows = replay::runSlipRamp(runner_config.core, opt);
@@ -143,7 +148,7 @@ TEST(ReplayBag, ParamsFromYamlWithOverrides)
   EXPECT_DOUBLE_EQ(c.core.wheels[3].kt, 1.75);
   EXPECT_TRUE(c.core.limiter.enabled);
   EXPECT_EQ(c.core.torque_source, rosey_traction::TorqueSource::kEffort);
-  EXPECT_DOUBLE_EQ(c.core.mass_kg, 14.676);  // from the file (vehicle rosey_urdf)
+  EXPECT_DOUBLE_EQ(c.core.mass_kg, 16.01);  // from the file (vehicle rosey1)
   ASSERT_EQ(unused.size(), 1u);
   EXPECT_EQ(unused[0], "not_a_param");
 
@@ -227,13 +232,13 @@ TEST(ReplayBag, VehicleFromYaml)
   std::vector<std::string> unused;
   auto c = rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {}, &unused);
   EXPECT_TRUE(unused.empty());
-  EXPECT_EQ(c.vehicle, "rosey_urdf");
-  EXPECT_DOUBLE_EQ(c.core.mass_kg, 14.676);
-  EXPECT_DOUBLE_EQ(c.core.model.r, 0.150);
-  EXPECT_DOUBLE_EQ(c.core.model.rs(), 0.150 + 0.5 * 0.013);   // r_s and R_j follow r
-  EXPECT_DOUBLE_EQ(c.core.wheelbase_m, 0.3762);
-  EXPECT_DOUBLE_EQ(c.core.com_x_from_rear_axle_m, 0.2279);
-  EXPECT_DOUBLE_EQ(c.core.com_height_m, 0.2716);
+  EXPECT_EQ(c.vehicle, "rosey1");   // Rosey 1 (Ayo, 2026-12-11), Hopkins Section 5.3.1
+  EXPECT_DOUBLE_EQ(c.core.mass_kg, 16.01);
+  EXPECT_DOUBLE_EQ(c.core.model.r, 0.1515);
+  EXPECT_DOUBLE_EQ(c.core.model.rs(), 0.1515 + 0.5 * 0.013);   // r_s and R_j follow r
+  EXPECT_DOUBLE_EQ(c.core.wheelbase_m, 0.3747);
+  EXPECT_DOUBLE_EQ(c.core.com_x_from_rear_axle_m, 0.18735);
+  EXPECT_DOUBLE_EQ(c.core.com_height_m, 0.2209);
   EXPECT_FALSE(c.core.load_transfer);
   EXPECT_EQ(c.core.model.n_grousers, 18);
   ASSERT_EQ(c.core.wheels.size(), 4u);
@@ -241,19 +246,28 @@ TEST(ReplayBag, VehicleFromYaml)
   EXPECT_TRUE(c.core.wheels[1].front);
   EXPECT_FALSE(c.core.wheels[2].front);
   EXPECT_FALSE(c.core.wheels[3].front);
-  // The file's preset values equal the built-in ones.
-  const auto u = *rosey_traction::vehiclePreset("rosey_urdf");
-  EXPECT_DOUBLE_EQ(u.mass_kg, c.core.mass_kg);
-  EXPECT_DOUBLE_EQ(u.com_x_from_rear_axle_m, c.core.com_x_from_rear_axle_m);
+  // The file's preset values equal the built-in ones, for every preset.
+  for (const auto & name : rosey_traction::vehiclePresetNames()) {
+    const auto u = *rosey_traction::vehiclePreset(name);
+    const auto f = rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"vehicle=" + name});
+    EXPECT_DOUBLE_EQ(u.mass_kg, f.core.mass_kg) << name;
+    EXPECT_DOUBLE_EQ(u.wheel_r, f.core.model.r) << name;
+    EXPECT_DOUBLE_EQ(u.wheelbase_m, f.core.wheelbase_m) << name;
+    EXPECT_DOUBLE_EQ(u.com_x_from_rear_axle_m, f.core.com_x_from_rear_axle_m) << name;
+    EXPECT_DOUBLE_EQ(u.com_height_m, f.core.com_height_m) << name;
+  }
+  c = rosey_traction::loadRunnerConfigFromYaml(TRACTION_YAML, {"vehicle=fitrosey_urdf"});
+  EXPECT_DOUBLE_EQ(c.core.mass_kg, 14.676);
+  EXPECT_DOUBLE_EQ(c.core.com_x_from_rear_axle_m, 0.2279);
 
   c = rosey_traction::loadRunnerConfigFromYaml(
     TRACTION_YAML, {"vehicle=rosey_dataset_2025", "load_transfer=true"});
   EXPECT_EQ(c.vehicle, "rosey_dataset_2025");
   EXPECT_DOUBLE_EQ(c.core.mass_kg, 16.01);
   EXPECT_DOUBLE_EQ(c.core.model.r, 0.1515);
-  EXPECT_DOUBLE_EQ(c.core.com_x_from_rear_axle_m, 0.3762 / 2.0);
-  EXPECT_DOUBLE_EQ(c.core.com_height_m, 0.2716);   // from the URDF
-  EXPECT_DOUBLE_EQ(c.core.wheelbase_m, 0.3762);     // from the URDF
+  EXPECT_DOUBLE_EQ(c.core.com_x_from_rear_axle_m, 0.3747 / 2.0);
+  EXPECT_DOUBLE_EQ(c.core.com_height_m, 0.2209);   // Hopkins Section 5.3.1
+  EXPECT_DOUBLE_EQ(c.core.wheelbase_m, 0.3747);
   EXPECT_TRUE(c.core.load_transfer);
 
   EXPECT_THROW(

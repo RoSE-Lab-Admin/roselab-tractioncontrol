@@ -512,7 +512,8 @@ TEST(TractionCore, StalledWheelIsNotFrozen)
 namespace
 {
 
-// rosey_urdf vehicle (traction.yaml vehicles.rosey_urdf).
+// FitRosey vehicle (traction.yaml vehicles.fitrosey_urdf); the load arithmetic does not depend on
+// which rover the numbers come from.
 CoreConfig urdfConfig(bool load_transfer)
 {
   CoreConfig c = makeConfig();

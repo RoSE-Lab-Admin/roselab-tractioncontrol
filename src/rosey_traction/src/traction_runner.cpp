@@ -117,16 +117,22 @@ std::string quotedList(const std::vector<std::string> & names)
 
 std::optional<VehiclePreset> vehiclePreset(const std::string & name)
 {
-  if (name == "rosey_urdf") {
-    return VehiclePreset{14.676, 0.150, 0.3762, 0.2279, 0.2716};
+  if (name == "rosey1") {
+    return VehiclePreset{16.01, 0.1515, 0.3747, 0.3747 / 2.0, 0.2209};
   }
   if (name == "rosey_dataset_2025") {
-    return VehiclePreset{16.01, 0.1515, 0.3762, 0.1881, 0.2716};
+    return VehiclePreset{16.01, 0.1515, 0.3747, 0.3747 / 2.0, 0.2209};
+  }
+  if (name == "fitrosey_urdf") {
+    return VehiclePreset{14.676, 0.150, 0.3762, 0.2279, 0.2716};
   }
   return std::nullopt;
 }
 
-std::vector<std::string> vehiclePresetNames() {return {"rosey_urdf", "rosey_dataset_2025"};}
+std::vector<std::string> vehiclePresetNames()
+{
+  return {"rosey1", "rosey_dataset_2025", "fitrosey_urdf"};
+}
 
 RunnerConfig loadRunnerConfig(const ParamGetter & get)
 {
@@ -182,7 +188,7 @@ RunnerConfig loadRunnerConfig(const ParamGetter & get)
   c.model = *chosen;
 
   // Vehicle: mass, COM and wheel radius from a named preset, all presets declared.
-  const auto vehicle_name = getString(get, "vehicle", "rosey_urdf");
+  const auto vehicle_name = getString(get, "vehicle", "rosey1");
   std::optional<VehiclePreset> vehicle;
   for (const auto & name : vehiclePresetNames()) {
     const VehiclePreset v = loadVehicle(get, name);
